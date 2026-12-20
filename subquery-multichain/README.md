@@ -17,52 +17,23 @@ This project indexes bridge events from both networks into a single database, al
 - `DepositFinalized` - When a deposit from L1 is finalized on L2
 - `WithdrawalInitiated` - When a withdrawal is initiated on L2
 
-## Prerequisites
+## Local setup
 
-- Node.js (v16 or higher)
-- Docker and Docker Compose
-- SubQuery CLI: `npm install -g @subql/cli`
+Use Node.js 22, npm and Docker Compose v2. Run from this directory.
 
-## Setup
-
-1. **Install dependencies:**
-   ```bash
-   npm install
-   ```
-
-2. **Create `.env` file:**
-   ```bash
-   cp .env.example .env
-   ```
-   Then edit `.env` and add your RPC endpoints:
-   ```
-   ETHEREUM_MAINNET_RPC=your_ethereum_rpc_url
-   ZKSYNC_MAINNET_RPC=your_zksync_rpc_url
-   ```
-
-3. **Generate types:**
-   ```bash
-   npm run codegen
-   ```
-
-4. **Build the project:**
-   ```bash
-   npm run build
-   ```
-
-## Running the Project
-
-Start all services (PostgreSQL, two indexers, and GraphQL engine):
-
-```bash
-npm run dev
+```sh
+npm ci
+npm run codegen
+npm run build
+docker compose up
 ```
 
-Or manually:
-
-```bash
-docker-compose up
-```
+The Ethereum withdrawal handler uses `ZKSYNC_MAINNET_RPC` and switches to
+`ZKSYNC_FALLBACK_RPC` on rate limits. Both default to the public Era RPC.
+To use a separate provider, put these two keys in a private, untracked
+`.env` in this directory after building. SubQuery reads it at runtime from
+`/app/.env`. Keep secrets out of build inputs, manifests and logs.
+These options do not change the networks in the indexing manifests.
 
 The GraphQL playground will be available at [http://localhost:3000](http://localhost:3000)
 
@@ -83,70 +54,24 @@ This project uses SubQuery's multi-chain feature:
 - Both indexers write to the same PostgreSQL database
 - Single GraphQL endpoint queries data from both chains
 
-## Querying Bridge Data
+## Querying bridge data
 
-Example GraphQL queries:
+<!-- cspell:words metadatas -->
 
 ```graphql
-# Get all bridge deposits
 {
+  _metadatas { nodes { chain lastProcessedHeight targetHeight } }
   bridgeDeposits(first: 10, orderBy: TIMESTAMP_DESC) {
-    nodes {
-      id
-      l1Sender {
-        id
-      }
-      l2Receiver {
-        id
-      }
-      amount
-      network
-      timestamp
-      l2DepositTxHash
-    }
+    nodes { id senderId receiverId amount status l1TransactionHash l2TransactionHash finalizedAt }
   }
-}
-
-# Get all bridge withdrawals
-{
   bridgeWithdrawals(first: 10, orderBy: TIMESTAMP_DESC) {
-    nodes {
-      id
-      l2Sender {
-        id
-      }
-      l1Receiver {
-        id
-      }
-      amount
-      finalized
-      finalizedAt
-      network
-      l2BatchNumber
-      l2MessageIndex
-    }
-  }
-}
-
-# Filter by network
-{
-  bridgeDeposits(filter: { network: { equalTo: "ethereum" } }) {
-    nodes {
-      id
-      amount
-      network
-    }
+    nodes { id senderId receiverId amount status batchNumber messageIndex finalizedAt }
   }
 }
 ```
 
-## ID Consistency
-
-The project implements ID consistency across chains:
-- **Deposits**: Use `deposit-{l2DepositTxHash}` as common ID
-- **Withdrawals**: Use `withdrawal-{batchNumber}-{messageIndex}` as common ID
-
-This ensures that deposits and withdrawals are properly linked between L1 and L2 events.
+Both entities use the L2 transaction hash as the ID. For deposits, the L1
+hash can be null until the Ethereum indexer processes the initiation event.
 
 ## Contract Addresses
 

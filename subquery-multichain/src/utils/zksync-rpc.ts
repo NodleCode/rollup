@@ -1,6 +1,10 @@
 import fetch from "node-fetch";
 
-const RETRY_URL = "https://mainnet.era.zksync.io";
+// SubQuery's bundler replaces literal process.env.KEY references with build-time
+// values. Look up the key dynamically in the mapping sandbox's runtime .env.
+export function rpcEndpoint(key: "ZKSYNC_MAINNET_RPC" | "ZKSYNC_FALLBACK_RPC") {
+  return process.env[key] || "https://mainnet.era.zksync.io";
+}
 
 /**
  * Check if an error is a rate limit error
@@ -23,81 +27,51 @@ function isRateLimitError(error: Error | string): boolean {
  * Handles retries, rate limit detection, and URL switching internally
  */
 async function makeRpcRequest(
-  rpcUrl: string,
+  endpoint: { url: string },
   payload: any,
   retries: number = 3,
   context: string = "RPC call"
 ): Promise<any> {
-  let lastError: Error | null = null;
-  let currentUrl = rpcUrl;
-  let switchedUrl = false;
+  const fallback = rpcEndpoint("ZKSYNC_FALLBACK_RPC");
 
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
-      const response = await fetch(currentUrl, {
+      const response = await fetch(endpoint.url, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-
-      const responseData = await response.json();
-
-      // Check for RPC errors in response
-      if (responseData?.error) {
-        const errorMessage =
-          responseData.error.message || JSON.stringify(responseData.error);
-        const error = new Error(`RPC error: ${errorMessage}`);
-
-        // Handle rate limit error - switch to RETRY_URL
-        if (
-          isRateLimitError(errorMessage) &&
-          !switchedUrl &&
-          currentUrl !== RETRY_URL
-        ) {
-          logger.warn(
-            `Rate limit detected in ${context}, switching to fallback URL: ${RETRY_URL}`
-          );
-          currentUrl = RETRY_URL;
-          switchedUrl = true;
-          continue; // Retry immediately with new URL
-        }
-
-        throw error;
+      // A provider can return plain text on HTTP 429 or a JSON-RPC error
+      // inside a successful HTTP batch response.
+      if (response.status === 429) throw new Error("rate limit");
+      const data = await response.json();
+      const results = Array.isArray(data) ? data : [data];
+      const errors = results.filter((item) => item?.error);
+      if (errors.some((item) => isRateLimitError(JSON.stringify(item.error)))) {
+        throw new Error("rate limit");
       }
-
-      return responseData;
+      if (errors.length || !response.ok) throw new Error("RPC request failed");
+      return data;
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
-
-      // Handle rate limit error - switch to RETRY_URL
-      if (
-        isRateLimitError(lastError) &&
-        !switchedUrl &&
-        currentUrl !== RETRY_URL
-      ) {
+      if (attempt === retries) break;
+      if (isRateLimitError(String(error)) && endpoint.url !== fallback) {
         logger.warn(
-          `Rate limit detected in ${context}, switching to fallback URL: ${RETRY_URL}`
+          `Rate limit detected in ${context}, switching to fallback RPC`
         );
-        currentUrl = RETRY_URL;
-        switchedUrl = true;
-        continue; // Retry immediately with new URL (no delay)
+        endpoint.url = fallback;
+        continue;
       }
-
-      // For other errors, wait before retrying
-      if (attempt < retries) {
-        logger.warn(
-          `Attempt ${attempt}/${retries} failed for ${context}, retrying...`
-        );
-        await new Promise((resolve) =>
-          setTimeout(resolve, Math.pow(2, attempt - 1) * 1000)
-        );
-      }
+      logger.warn(
+        `Attempt ${attempt}/${retries} failed for ${context}, retrying...`
+      );
+      await new Promise((resolve) =>
+        setTimeout(resolve, 2 ** (attempt - 1) * 1000)
+      );
     }
   }
 
-  throw lastError || new Error(`Failed ${context} after ${retries} attempts`);
+  // Transport errors and RPC bodies may contain credential-bearing URLs.
+  throw new Error(`${context} failed after ${retries} attempts`);
 }
 
 /**
@@ -118,7 +92,7 @@ async function rpcCall(
   };
 
   const responseData = await makeRpcRequest(
-    rpcUrl,
+    { url: rpcUrl },
     payload,
     retries,
     `RPC call ${method}`
@@ -134,7 +108,7 @@ async function rpcCall(
  */
 async function rpcBatchCall(
   requests: Array<{ method: string; params: any[] }>,
-  rpcUrl: string,
+  endpoint: { url: string },
   retries: number = 3
 ): Promise<any[]> {
   const payload = requests.map((req, index) => ({
@@ -145,7 +119,7 @@ async function rpcBatchCall(
   }));
 
   const responseData = await makeRpcRequest(
-    rpcUrl,
+    endpoint,
     payload,
     retries,
     "RPC batch call"
@@ -154,16 +128,16 @@ async function rpcBatchCall(
   // Handle both single response object and array of responses
   const responses = Array.isArray(responseData) ? responseData : [responseData];
 
-  // Check for errors in any response (shouldn't happen after makeRpcRequest, but double-check)
-  for (const resp of responses) {
-    if (resp?.error) {
-      const errorMessage = resp.error.message || JSON.stringify(resp.error);
-      throw new Error(`RPC batch error: ${errorMessage}`);
-    }
-  }
-
   // Sort responses by id to maintain order
   const sortedResponses = responses.sort((a, b) => (a.id || 0) - (b.id || 0));
+  if (
+    sortedResponses.length !== requests.length ||
+    sortedResponses.some(
+      (resp, i) => resp.id !== i + 1 || !/^0x[0-9a-f]+$/i.test(resp.result)
+    )
+  ) {
+    throw new Error("Invalid transaction count batch response");
+  }
   return sortedResponses.map((resp) => resp.result);
 }
 
@@ -185,7 +159,6 @@ export async function getBlockTransactionCountByNumber(
  * Get transaction counts for multiple blocks in batch RPC calls
  * This is much more efficient than calling getBlockTransactionCountByNumber multiple times
  * Splits into chunks to avoid RPC provider limits (typically 100-200 requests per batch)
- * If rate limit error occurs, switches to RETRY_URL for subsequent chunks
  */
 export async function getBlockTransactionCountsByNumbers(
   blockNumbers: number[],
@@ -197,9 +170,9 @@ export async function getBlockTransactionCountsByNumbers(
   }
 
   const results: number[] = [];
-  let currentUrl = rpcUrl;
 
-  // Split into chunks to avoid RPC provider limits
+  // Keep a provider switch local to this sweep, including subsequent chunks.
+  const endpoint = { url: rpcUrl };
   for (let i = 0; i < blockNumbers.length; i += chunkSize) {
     const chunk = blockNumbers.slice(i, i + chunkSize);
     const requests = chunk.map((blockNumber) => {
@@ -210,34 +183,8 @@ export async function getBlockTransactionCountsByNumbers(
       };
     });
 
-    try {
-      const chunkResults = await rpcBatchCall(requests, currentUrl);
-      const parsedResults = chunkResults.map((txCountHex: string) =>
-        parseInt(txCountHex, 16)
-      );
-      results.push(...parsedResults);
-    } catch (error) {
-      // If rate limit error and we haven't switched yet, switch URL and retry this chunk
-      const errorObj =
-        error instanceof Error ? error : new Error(String(error));
-      if (isRateLimitError(errorObj) && currentUrl !== RETRY_URL) {
-        logger.warn(
-          `Rate limit detected in chunk ${
-            i / chunkSize + 1
-          }, switching to fallback URL for remaining chunks`
-        );
-        currentUrl = RETRY_URL;
-        // Retry this chunk with new URL
-        const chunkResults = await rpcBatchCall(requests, currentUrl);
-        const parsedResults = chunkResults.map((txCountHex: string) =>
-          parseInt(txCountHex, 16)
-        );
-        results.push(...parsedResults);
-      } else {
-        // Re-throw if it's not a rate limit or we already switched
-        throw error;
-      }
-    }
+    const chunkResults = await rpcBatchCall(requests, endpoint);
+    results.push(...chunkResults.map((count: string) => parseInt(count, 16)));
   }
 
   return results;
@@ -286,11 +233,7 @@ export async function getL2TransactionHashByBatchAndIndex(
     );
 
     if (!blockRange || !Array.isArray(blockRange) || blockRange.length !== 2) {
-      logger.warn(
-        `Batch ${batchNumber} not found or not yet sealed. BlockRange: ${JSON.stringify(
-          blockRange
-        )}`
-      );
+      logger.warn(`Batch ${batchNumber} not found or not yet sealed`);
       return null;
     }
 
@@ -396,4 +339,3 @@ export async function getL2TransactionHashByBatchAndIndex(
     return null;
   }
 }
-

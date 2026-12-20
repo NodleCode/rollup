@@ -1,5 +1,8 @@
 import { fetchAccount } from "../utils/utils";
-import { getL2TransactionHashByBatchAndIndex } from "../utils/zksync-rpc";
+import {
+  getL2TransactionHashByBatchAndIndex,
+  rpcEndpoint,
+} from "../utils/zksync-rpc";
 import {
   BridgeWithdrawal,
   BridgeDeposit,
@@ -165,8 +168,7 @@ export async function handleWithdrawalFinalized(
   let l2TransactionHash: string | null = null;
 
   try {
-    const rpcUrl =
-      process.env.ZKSYNC_MAINNET_RPC || "https://mainnet.era.zksync.io";
+    const rpcUrl = rpcEndpoint("ZKSYNC_MAINNET_RPC");
     const batchNum = Number(batchNumber);
     const txIndex = Number(txNumberInBatchBigInt);
 

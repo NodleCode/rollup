@@ -1,4 +1,5 @@
 import {
+  rpcEndpoint,
   getL2TransactionHashByBatchAndIndex,
   getBlockTransactionCountByNumber,
   getTransactionByBlockNumberAndIndex,
@@ -16,8 +17,7 @@ const mockLogger = {
 (global as any).logger = mockLogger;
 
 // Use real zkSync RPC endpoint for integration tests
-const RPC_URL =
-  process.env.ZKSYNC_MAINNET_RPC || "https://mainnet.era.zksync.io";
+const RPC_URL = rpcEndpoint("ZKSYNC_MAINNET_RPC");
 
 // Increase timeout for all tests (real RPC calls can be slow)
 jest.setTimeout(30000);
