@@ -1,4 +1,4 @@
-import { Interface, toBigInt } from "ethers";
+import { Interface } from "ethers";
 
 // L1 Contract
 export const ZKSYNC_DIAMOND_INTERFACE = new Interface([
@@ -11,24 +11,6 @@ export const ZKSYNC_DIAMOND_INTERFACE = new Interface([
   `function l2LogsRootHash(uint256 _batchNumber) external view returns (bytes32)`,
   `function storedBatchHash(uint256) public view returns (bytes32)`,
   `event BlockCommit(uint256 indexed batchNumber, bytes32 indexed batchHash, bytes32 indexed commitment)`,
-]);
-
-// L1 Contract
-export const STORAGE_VERIFIER_INTERFACE = new Interface([
-  `function verify(
-        ( (uint64 batchNumber,
-           uint64 indexRepeatedStorageChanges,
-           uint256 numberOfLayer1Txs,
-           bytes32 priorityOperationsHash,
-           bytes32 l2LogsTreeRoot,
-           uint256 timestamp,
-           bytes32 commitment ) metadata,
-          address account,
-          uint256 key,
-          bytes32 value,
-          bytes32[] path,
-          uint64 index ) proof
-    ) view returns (bool)`,
 ]);
 
 // L1 Contract
@@ -50,16 +32,6 @@ export const NAME_SERVICE_INTERFACE = new Interface([
   "function getTextRecord(string memory name, string memory key) external view returns (string memory)",
   "function setTextRecord(string memory name, string memory key, string memory value) external",
   "error NameExpired(address oldOwner, uint256 expiredAt)",
+  "error NameAlreadyExists(address owner, uint256 expiresAt)",
   "error ERC721NonexistentToken(uint256 tokenId)",
 ]);
-
-// The storage slot of ERC721._owners within the ClickNameService contract
-export const CLICK_NAME_SERVICE_OWNERS_STORAGE_SLOT = toBigInt(2);
-
-export const STORAGE_PROOF_TYPE =
-  "((uint64 batchNumber, uint64 indexRepeatedStorageChanges, uint256 numberOfLayer1Txs, bytes32 priorityOperationsHash, bytes32 l2LogsTreeRoot, uint256 timestamp, bytes32 commitment) metadata, address account, uint256 key, bytes32 value, bytes32[] path, uint64 index)";
-
-export const STORED_BATCH_INFO_ABI_STRING =
-  "tuple(uint64 batchNumber, bytes32 batchHash, uint64 indexRepeatedStorageChanges, uint256 numberOfLayer1Txs, bytes32 priorityOperationsHash, bytes32 l2LogsTreeRoot, uint256 timestamp, bytes32 commitment)";
-export const COMMIT_BATCH_INFO_ABI_STRING =
-  "tuple(uint64 batchNumber, uint64 timestamp, uint64 indexRepeatedStorageChanges, bytes32 newStateRoot, uint256 numberOfLayer1Txs, bytes32 priorityOperationsHash, bytes32 bootloaderHeapInitialContentsHash, bytes32 eventsQueueStateHash, bytes systemLogs, bytes operatorDAInput)";

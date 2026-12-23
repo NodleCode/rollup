@@ -1,6 +1,10 @@
 import request from "supertest";
 
 // Mock the setup module before importing anything that depends on it
+jest.mock("../sendNameServiceWrite", () => ({
+  sendPaymasterNameServiceWrite: jest.fn(),
+}));
+
 jest.mock("../setup", () => ({
   indexerUrl: "https://indexer.nodleprotocol.io",
   clickNSDomain: "click",
@@ -10,6 +14,7 @@ jest.mock("../setup", () => ({
   nodleNameServiceContract: {},
   l1Provider: {},
   l2Wallet: {},
+  paymasterAddress: null,
 }));
 
 // Mock reserved hashes
