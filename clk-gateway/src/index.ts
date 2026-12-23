@@ -5,17 +5,14 @@ import {
   keccak256,
   toBigInt,
   toUtf8Bytes,
-  AbiCoder,
   getAddress,
   isHexString,
   ZeroAddress,
   isAddress,
-  ethers,
 } from "ethers";
-import { HttpError, StorageProof } from "./types";
+import { HttpError } from "./types";
 import {
   CLICK_RESOLVER_INTERFACE,
-  STORAGE_PROOF_TYPE,
   RESOLVER_ADDRESS_SELECTOR,
   NAME_SERVICE_INTERFACE,
 } from "./interfaces";
@@ -23,12 +20,11 @@ import {
   toLengthPrefixedBytes,
   isParsableError,
   isOffchainLookupError,
-  safeUtf8Decode,
-  getNameServiceAddressByDomain,
 } from "./helpers";
 import admin from "firebase-admin";
 import {
   port,
+  l1Provider,
   l2Provider,
   l2Wallet,
   resolverContract,
@@ -38,10 +34,19 @@ import {
   nodleNSDomain,
   parentTLD,
   zyfiSponsoredUrl,
+  paymasterAddress,
+  buildNameServiceRegisterCall,
   buildZyfiRegisterRequest,
   nameServiceContracts,
 } from "./setup";
-import { getBatchInfo, fetchZyfiSponsored } from "./helpers";
+import { fetchZyfiSponsored } from "./helpers";
+import { readGatewayHealth } from "./health";
+import {
+  assertNameAvailable,
+  isNameAlreadyExistsError,
+  nameAlreadyRegisteredError,
+} from "./nameAvailability";
+import { sendPaymasterNameServiceWrite } from "./sendNameServiceWrite";
 import reservedHashes from "./reservedHashes";
 import namesRouter from "./routes/names";
 import resolveRouter from "./routes/resolve";
@@ -59,27 +64,20 @@ const corsOptions = {
 app.use(cors(corsOptions));
 
 // Health endpoint to check the status of L1 and L2 connections.
-// This endpoint verifies that the batch number used for L1 APIs is committed to L1 as expected.
-// The service intentionally stays behind the latest batch number by SAFE_BATCH_QUERY_OFFSET to ensure the batch is already committed and proved.
+// The service stays behind the latest batch by SAFE_BATCH_QUERY_OFFSET so the
+// reported batch is already committed and proved. The batch hash comes from
+// L2 batch details.
 app.get("/health", async (req: Request, res: Response) => {
   try {
-    const l1BatchNumber = await l2Provider.getL1BatchNumber();
-
-    const batchNumber = l1BatchNumber - batchQueryOffset;
-
-    const batchDetails = await l2Provider.getL1BatchDetails(batchNumber);
-
-    if (batchDetails.commitTxHash == undefined) {
-      throw new Error(`Batch ${batchNumber} is not committed`);
-    }
-
-    const batchInfo = await getBatchInfo(batchNumber);
-
-    res.status(200).send({
-      batchNumber: batchInfo.batchNumber.toString(),
-      batchHash: batchInfo.batchHash,
-      status: "ok",
+    const health = await readGatewayHealth({
+      getL1BatchNumber: () => l2Provider.getL1BatchNumber(),
+      getL1BatchDetails: (batchNumber) =>
+        l2Provider.getL1BatchDetails(batchNumber),
+      getL1BlockNumber: () => l1Provider.getBlockNumber(),
+      batchQueryOffset,
     });
+
+    res.status(200).send(health);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     res.status(500).send({ error: errorMessage });
@@ -114,7 +112,7 @@ app.get(
         error instanceof Error ? error.message : String(error);
       res.status(500).send({ error: errorMessage });
     }
-  }
+  },
 );
 
 app.get(
@@ -155,7 +153,7 @@ app.get(
         error instanceof Error ? error.message : String(error);
       res.status(500).send({ error: errorMessage });
     }
-  }
+  },
 );
 
 app.post(
@@ -165,7 +163,12 @@ app.post(
     .withMessage("Name must be a fully qualified domain name")
     .custom((name) => {
       const [sub, domain, tld] = name.split(".");
-      if ([`${clickNSDomain}.${parentTLD}`, `${nodleNSDomain}.${parentTLD}`].includes(`${domain}.${tld}`)) {
+      if (
+        [
+          `${clickNSDomain}.${parentTLD}`,
+          `${nodleNSDomain}.${parentTLD}`,
+        ].includes(`${domain}.${tld}`)
+      ) {
         return false;
       }
       return true;
@@ -187,7 +190,7 @@ app.post(
 
       const owner = await resolverContract.resolve(
         encodedFqdn,
-        RESOLVER_ADDRESS_SELECTOR
+        RESOLVER_ADDRESS_SELECTOR,
       );
 
       res.status(200).send({
@@ -215,7 +218,7 @@ app.post(
         error instanceof Error ? error.message : String(error);
       res.status(500).send({ error: errorMessage });
     }
-  }
+  },
 );
 
 app.post(
@@ -244,7 +247,7 @@ app.post(
       const data = matchedData(req);
       const rawOwner = await resolverContract.resolveWithProof(
         data.proof,
-        data.key
+        data.key,
       );
       const owner = getAddress("0x" + rawOwner.slice(26));
       if (owner === ZeroAddress) {
@@ -262,153 +265,7 @@ app.post(
         error instanceof Error ? error.message : String(error);
       res.status(500).send({ error: errorMessage });
     }
-  }
-);
-
-app.get(
-  "/storageProof",
-  [
-    query("key")
-      .isString()
-      .custom((key) => {
-        return isHexString(key);
-      })
-      .withMessage("Key must be hex string"),
-    query("sender")
-      .isString()
-      .custom((sender) => {
-        return isAddress(sender);
-      })
-      .withMessage("Sender must be a valid Ethereum address"),
-  ],
-  async (req: Request, res: Response) => {
-    try {
-      const result = validationResult(req);
-      if (!result.isEmpty()) {
-        res.status(400).json(result.array());
-        return;
-      }
-      const codedData = matchedData(req).key;
-      const [key, domain] = AbiCoder.defaultAbiCoder().decode(
-        codedData.length === 66 ? ["bytes32"] : ["bytes32", "string"],
-        codedData
-      );
-      const nameServiceAddress = getNameServiceAddressByDomain(domain || "clk");
-      // const sender = matchedData(req).sender;
-      const l1BatchNumber = await l2Provider.getL1BatchNumber();
-      const batchNumber = l1BatchNumber - batchQueryOffset;
-
-      const initialProof = await l2Provider.getProof(
-        nameServiceAddress,
-        [key],
-        batchNumber
-      );
-
-      const lengthValue = parseInt(initialProof.storageProof[0].value, 16);
-      const isLongString = lengthValue & 1; // last bit indicates if it's a long string
-
-      if (!isLongString) {
-
-        const batchInfo = await getBatchInfo(batchNumber);
-
-        const storageProof: StorageProof = {
-          account: initialProof.address,
-          key: initialProof.storageProof[0].key,
-          path: initialProof.storageProof[0].proof,
-          value: initialProof.storageProof[0].value,
-          index: initialProof.storageProof[0].index,
-          metadata: {
-            batchNumber: batchInfo.batchNumber,
-            indexRepeatedStorageChanges: batchInfo.indexRepeatedStorageChanges,
-            numberOfLayer1Txs: batchInfo.numberOfLayer1Txs,
-            priorityOperationsHash: batchInfo.priorityOperationsHash,
-            l2LogsTreeRoot: batchInfo.l2LogsTreeRoot,
-            timestamp: batchInfo.timestamp,
-            commitment: batchInfo.commitment,
-          },
-        };
-
-        // decode the value
-        const value = initialProof.storageProof[0].value;
-        const decodedValue = safeUtf8Decode(value);
-
-        const data = AbiCoder.defaultAbiCoder().encode(
-          [STORAGE_PROOF_TYPE, "string"],
-          [storageProof, decodedValue]
-        );
-        res.status(200).send({
-          data,
-        });
-        return;
-      }
-
-      // Long string: calculate real length and slots needed
-      const stringLength = (lengthValue - 1) / 2;
-      const slotsNeeded = Math.ceil(stringLength / 32);
-
-      // Generate slots for the data
-      const slots = [key];
-      const baseSlot = ethers.keccak256(key);
-      for (let i = 0; i < slotsNeeded; i++) {
-        const slotNum = ethers.getBigInt(baseSlot) + BigInt(i);
-        const paddedHex = "0x" + slotNum.toString(16).padStart(64, "0");
-        slots.push(paddedHex);
-      }
-      // Get proofs for all necessary slots
-      const proof = await l2Provider.getProof(
-        nameServiceAddress,
-        slots,
-        batchNumber
-      );
-
-      // Concatenate only the necessary bytes
-      let fullValue = "0x";
-      for (let i = 1; i < proof.storageProof.length && i <= slotsNeeded; i++) {
-        const value = proof.storageProof[i].value.slice(2);
-        if (i === slotsNeeded) {
-          // last slot
-          const remainingBytes = stringLength - 32 * (i - 1);
-          fullValue += value.slice(0, remainingBytes * 2);
-        } else {
-          fullValue += value;
-        }
-      }
-
-      const batchInfo = await getBatchInfo(batchNumber);
-
-      const storageProof: StorageProof = {
-        account: initialProof.address,
-        key: initialProof.storageProof[0].key,
-        path: initialProof.storageProof[0].proof,
-        value: initialProof.storageProof[0].value,
-        index: initialProof.storageProof[0].index,
-        metadata: {
-          batchNumber: batchInfo.batchNumber,
-          indexRepeatedStorageChanges: batchInfo.indexRepeatedStorageChanges,
-          numberOfLayer1Txs: batchInfo.numberOfLayer1Txs,
-          priorityOperationsHash: batchInfo.priorityOperationsHash,
-          l2LogsTreeRoot: batchInfo.l2LogsTreeRoot,
-          timestamp: batchInfo.timestamp,
-          commitment: batchInfo.commitment,
-        },
-      };
-
-      // decode the value
-      const decodedValue = safeUtf8Decode(fullValue);
-
-      const data = AbiCoder.defaultAbiCoder().encode(
-        [STORAGE_PROOF_TYPE, "string"],
-        [storageProof, decodedValue]
-      );
-      res.status(200).send({
-        data,
-      });
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      res.status(500).send({ error: errorMessage });
-    }
-  }
+  },
 );
 
 app.post(
@@ -421,7 +278,12 @@ app.post(
       .withMessage("Name must be a fully qualified domain name")
       .custom((name) => {
         const [sub, domain, tld] = name.split(".");
-        if (![`${clickNSDomain}.${parentTLD}`, `${nodleNSDomain}.${parentTLD}`].includes(`${domain}.${tld}`)) {
+        if (
+          ![
+            `${clickNSDomain}.${parentTLD}`,
+            `${nodleNSDomain}.${parentTLD}`,
+          ].includes(`${domain}.${tld}`)
+        ) {
           return false;
         }
 
@@ -470,56 +332,79 @@ app.post(
         return;
       }
       const data = matchedData(req);
-      const [name,sub] = data.name.split(".");
+      const [name, sub] = data.name.split(".");
       if (sub.length < 5) {
         throw new Error(
-          "Current available subdomain names are limited to those with at least 5 characters"
+          "Current available subdomain names are limited to those with at least 5 characters",
         );
       }
       const owner = getAddress(data.owner);
 
+      await assertNameAvailable(name, sub);
+
       let response;
-      if (zyfiSponsoredUrl) {
-        const zyfiRequest = buildZyfiRegisterRequest(owner, name, sub);
-        const zyfiResponse = await fetchZyfiSponsored(zyfiRequest, "register");
+      try {
+        if (paymasterAddress) {
+          const call = buildNameServiceRegisterCall(owner, name, sub);
 
-        await admin.auth().revokeRefreshTokens(decodedToken.uid);
+          await admin.auth().revokeRefreshTokens(decodedToken.uid);
 
-        response = await l2Wallet.sendTransaction(zyfiResponse.txData);
-      } else {
-        await admin.auth().revokeRefreshTokens(decodedToken.uid);
+          response = await sendPaymasterNameServiceWrite(call.to, call.data);
+        } else if (zyfiSponsoredUrl) {
+          const zyfiRequest = buildZyfiRegisterRequest(owner, name, sub);
+          const zyfiResponse = await fetchZyfiSponsored(
+            zyfiRequest,
+            "register",
+          );
 
-        response = await clickNameServiceContract.register(owner, sub);
+          await admin.auth().revokeRefreshTokens(decodedToken.uid);
+
+          response = await l2Wallet.sendTransaction(zyfiResponse.txData);
+        } else {
+          await admin.auth().revokeRefreshTokens(decodedToken.uid);
+
+          response = await clickNameServiceContract.register(owner, sub);
+        }
+
+        const receipt = await response.wait();
+        if (receipt.status !== 1) {
+          throw new Error("Transaction failed");
+        }
+
+        await admin
+          .auth()
+          .setCustomUserClaims(decodedToken.uid, { subDomain: sub });
+        res.status(200).send({
+          txHash: receipt.hash,
+        });
+        return;
+      } catch (error) {
+        if (isNameAlreadyExistsError(error)) {
+          throw nameAlreadyRegisteredError();
+        }
+        throw error;
       }
-
-      const receipt = await response.wait();
-      if (receipt.status !== 1) {
-        throw new Error("Transaction failed");
-      }
-
-      await admin
-        .auth()
-        .setCustomUserClaims(decodedToken.uid, { subDomain: sub });
-      res.status(200).send({
-        txHash: receipt.hash,
-      });
     } catch (error) {
+      if (error instanceof HttpError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
       const message =
         error && typeof error === "object" && "message" in error
           ? error.message
           : String(error);
       res.status(500).send({ error: message });
     }
-  }
+  },
 );
 
-app.use('/name', namesRouter);
-app.use('/resolve', resolveRouter);
+app.use("/name", namesRouter);
+app.use("/resolve", resolveRouter);
 
 app.use((err: Error, req: Request, res: Response, next: NextFunction): void => {
   if (err instanceof HttpError) {
     console.warn(
-      `${req.method} ${req.originalUrl} -> ${err.statusCode}: ${err.message}`
+      `${req.method} ${req.originalUrl} -> ${err.statusCode}: ${err.message}`,
     );
     res.status(err.statusCode).json({ error: err.message });
     return;
