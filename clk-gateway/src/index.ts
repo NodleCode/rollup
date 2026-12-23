@@ -28,7 +28,6 @@ import {
   l2Provider,
   l2Wallet,
   resolverContract,
-  clickNameServiceContract,
   batchQueryOffset,
   clickNSDomain,
   nodleNSDomain,
@@ -333,7 +332,7 @@ app.post(
       }
       const data = matchedData(req);
       const [name, sub] = data.name.split(".");
-      if (sub.length < 5) {
+      if (name.length < 5) {
         throw new Error(
           "Current available subdomain names are limited to those with at least 5 characters",
         );
@@ -363,7 +362,12 @@ app.post(
         } else {
           await admin.auth().revokeRefreshTokens(decodedToken.uid);
 
-          response = await clickNameServiceContract.register(owner, sub);
+          const nameService =
+            nameServiceContracts[sub as keyof typeof nameServiceContracts];
+          if (!nameService) {
+            throw new HttpError("Invalid domain or tld", 400);
+          }
+          response = await nameService.register(owner, name);
         }
 
         const receipt = await response.wait();
@@ -373,7 +377,7 @@ app.post(
 
         await admin
           .auth()
-          .setCustomUserClaims(decodedToken.uid, { subDomain: sub });
+          .setCustomUserClaims(decodedToken.uid, { subDomain: name });
         res.status(200).send({
           txHash: receipt.hash,
         });
