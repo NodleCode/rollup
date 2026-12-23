@@ -30,7 +30,7 @@ describe("name availability", () => {
   test("allows a missing or expired name", async () => {
     expires.mockResolvedValue(0n);
     await expect(
-      assertNameAvailable("freshname", "nodl"),
+      assertNameAvailable("available", "nodl"),
     ).resolves.toBeUndefined();
 
     expires.mockResolvedValue(1n);

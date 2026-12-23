@@ -33,7 +33,10 @@ jest.mock("../setup", () => ({
     name: string,
     subdomain: string,
   ) => ({
-    to: `0x${subdomain}`,
+    to:
+      subdomain === "nodl"
+        ? "0x9741565272C7B29574c88ed2eBDF15BFE9C04612"
+        : "0xF3271B61291C128F9dA5aB208311d8CF8E2Ba5A9",
     data: `register:${owner}:${name}`,
   }),
   buildNameServiceSetTextRecordCall: (
@@ -42,7 +45,10 @@ jest.mock("../setup", () => ({
     key: string,
     value: string,
   ) => ({
-    to: `0x${subdomain}`,
+    to:
+      subdomain === "nodl"
+        ? "0x9741565272C7B29574c88ed2eBDF15BFE9C04612"
+        : "0xF3271B61291C128F9dA5aB208311d8CF8E2Ba5A9",
     data: `text:${name}:${key}:${value}`,
   }),
   buildZyfiRegisterRequest: jest.fn(),
@@ -96,7 +102,7 @@ describe("paymaster writes", () => {
     wait.mockReset();
     expires.mockReset();
     expires.mockResolvedValue(0n);
-    wait.mockResolvedValue({ status: 1, hash: "0xpaymaster" });
+    wait.mockResolvedValue({ status: 1, hash: "0xabc123" });
     sendPaymasterNameServiceWrite.mockResolvedValue({ wait });
   });
 
@@ -111,13 +117,13 @@ describe("paymaster writes", () => {
       .expect(200);
 
     expect(sendPaymasterNameServiceWrite).toHaveBeenCalledWith(
-      "0xnodl",
+      "0x9741565272C7B29574c88ed2eBDF15BFE9C04612",
       "register:0x0000000000000000000000000000000000000001:jordan",
     );
     expect(fetchZyfiSponsored).not.toHaveBeenCalled();
     expect(sendTransaction).not.toHaveBeenCalled();
     expect(response.body).toEqual({
-      txHash: "0xpaymaster",
+      txHash: "0xabc123",
       name: "jordan.nodl.eth",
     });
   });
@@ -152,12 +158,12 @@ describe("paymaster writes", () => {
       .expect(200);
 
     expect(sendPaymasterNameServiceWrite).toHaveBeenCalledWith(
-      "0xnodl",
+      "0x9741565272C7B29574c88ed2eBDF15BFE9C04612",
       "text:jordan:avatar:https://example.com/a.png",
     );
     expect(fetchZyfiSponsored).not.toHaveBeenCalled();
     expect(response.body).toEqual({
-      txHash: "0xpaymaster",
+      txHash: "0xabc123",
       key: "avatar",
       value: "https://example.com/a.png",
     });

@@ -5,8 +5,8 @@ describe("readGatewayHealth", () => {
     const health = await readGatewayHealth({
       getL1BatchNumber: async () => 522046,
       getL1BatchDetails: async (batchNumber) => ({
-        commitTxHash: "0xcommit",
-        proveTxHash: "0xprove",
+        commitTxHash: "0xabc",
+        proveTxHash: "0xdef",
         rootHash: `0x${batchNumber.toString(16)}`,
       }),
       getL1BlockNumber: async () => 1,
@@ -25,7 +25,7 @@ describe("readGatewayHealth", () => {
       readGatewayHealth({
         getL1BatchNumber: async () => 20,
         getL1BatchDetails: async () => ({
-          commitTxHash: "0xcommit",
+          commitTxHash: "0xabc",
           rootHash: "0xabc",
         }),
         getL1BlockNumber: async () => 1,
