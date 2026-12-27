@@ -2,6 +2,9 @@
 
 Date: 2026-07-17
 
+> Chain 300 has since been shut down. The current record is
+> [testnet-312-rehearsal-status.md](testnet-312-rehearsal-status.md).
+
 ## Deployed
 
 | Contract | Address |
@@ -9,6 +12,8 @@ Date: 2026-07-17
 | New L2Bridge | `0xff735c70f33ca4eF1768F527B5f230b76A61A89b` |
 | New L1Bridge | `0xd4676309609543A85ee6d18e8A9Ea385521D01a5` |
 | LEGACY_BRIDGE (old L1) | `0xF8244F4Aa72D21b4511Cd7989221fF96E7D94B60` |
+| Old L2Bridge | `0x62063BfC39e8ab2A4dE8d84B87B14a8051cE7634` |
+| Era diamond proxy (`L1_MAILBOX`) | `0x9A6DE0f62Aa270A8bCB1e2610078650D539B1Ef9` |
 | BRIDGEHUB | `0x35A54c8C757806eB6820629bc82d90E056394C92` |
 | L2_CHAIN_ID | `300` |
 

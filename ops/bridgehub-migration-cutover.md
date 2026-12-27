@@ -2,8 +2,11 @@
 
 zkSync deprecated the legacy Mailbox entrypoints our L1 bridge uses for deposits
 ([announcement, 2026-03-19](https://github.com/zkSync-Community-Hub/zksync-developers/discussions/1147)).
-The migration window is 6 months, so the legacy `requestL2Transaction` path may stop working
-around **mid-September 2026**. The new `L1Bridge` routes deposits and base-cost quotes through the
+The announced 6-month window ended on 2026-09-19 without enforcement: as of 2026-12-27 mainnet still
+accepts the legacy `requestL2Transaction`, and no new date has been published. Separately, the
+[EraVM security update](https://www.zksync.io/blog/eravm-security-update) (2026-09-04) says EraVM
+chains begin a transition within six months, so **by about 2027-03-04**. Treat that as the outer
+bound for this cutover and watch for its steps for funds held in contracts. The new `L1Bridge` routes deposits and base-cost quotes through the
 Bridgehub. The L2→L1 proof paths (`proveL2MessageInclusion`, `proveL1ToL2TransactionStatus`) are
 **not** deprecated and stay on the Diamond proxy.
 
@@ -25,8 +28,10 @@ or new withdrawals could be finalized on both instances. Hence the pause/revoke 
 
 **Nuance since the L2 redeploy became mandatory (see next section):** `finalizeWithdrawal` pins
 the message sender to the immutable `L2_BRIDGE_ADDR`. Because the cutover deploys a *new* L2
-bridge, a historical withdrawal (sender = old L2 bridge) already fails its inclusion proof on the
-new L1 bridge, before the `LEGACY_BRIDGE` guard is consulted. Both paths are proven on a mainnet
+bridge, a historical withdrawal (sender = old L2 bridge) fails its inclusion proof on the new L1
+bridge even without the `LEGACY_BRIDGE` guard. With the guard set, it is checked first, so a
+withdrawal already paid on the old bridge reverts `WithdrawalFinalizedOnLegacyBridge`, and one that
+was never finalized there reverts `InvalidProof`. Both paths are proven on a mainnet
 fork — same real proof, unguarded deployment, only `L2_BRIDGE_ADDR` differing:
 `test_Fork_ProofPathWorks_UnguardedDeploymentWouldDoubleMint` (old L2 → double mint) vs
 `test_Fork_NewL2Wiring_BlocksOldL2WithdrawalEvenUnguarded` (new L2 → `InvalidProof`).
@@ -54,15 +59,22 @@ L2 address in the proof.
 
 ## Addresses
 
-| Contract | Ethereum mainnet | Sepolia (legacy) | Sepolia (rehearsal, 2026-07-17) |
-| --- | --- | --- | --- |
-| Bridgehub (`BRIDGEHUB`) | `0x303a465B659cBB0ab36eE643eA362c509EEb5213` | `0x35A54c8C757806eB6820629bc82d90E056394C92` | same |
-| Era Diamond proxy (`L1_MAILBOX`) | `0x32400084C286CF3E17e7B677ea9583e60a000324` | `0x9A6DE0f62Aa270A8bCB1e2610078650D539B1Ef9` | same |
-| Era chain id (`L2_CHAIN_ID`) | `324` | `300` | same |
-| L1Bridge (`LEGACY_BRIDGE`) | `0x2D02b651Ea9630351719c8c55210e042e940d69a` | `0xF8244F4Aa72D21b4511CD7989221fF96E7D94B60` | — |
-| New L1Bridge | — | — | `0xd4676309609543A85ee6d18e8A9Ea385521D01a5` |
-| L1 NODL (`L1_NODL`) | `0x6dd0E17ec6fE56c5f58a0Fe2Bb813B9b5cc25990` | `0xE057bF2EAa2A53e8b942Fc9bE327b16088Ac0baC` | same |
-| L2 Bridge (`L2_BRIDGE`) | `0x2c1B65dA72d5Cf19b41dE6eDcCFB7DD83d1B529E` | `0x62063BfC39e8ab2A4dE8d84B87B14a8051cE7634` | `0xff735c70f33ca4eF1768F527B5f230b76A61A89b` |
+| Contract | Ethereum mainnet | ZKsync Era Testnet (chain 312, L1 Sepolia) |
+| --- | --- | --- |
+| Bridgehub (`BRIDGEHUB`) | `0x303a465B659cBB0ab36eE643eA362c509EEb5213` | `0xF49C690785b9fE5261d786237348A66896e2F477` |
+| Era Diamond proxy (`L1_MAILBOX`) | `0x32400084C286CF3E17e7B677ea9583e60a000324` | `0xbB94d8F4080d5CD34d6215399f26771990f38A1d` |
+| Era chain id (`L2_CHAIN_ID`) | `324` | `312` |
+| L2 RPC | `https://mainnet.era.zksync.io` | `https://rpc.zksync-era-testnet.zksync.dev` |
+| L1Bridge (`LEGACY_BRIDGE`) | `0x2D02b651Ea9630351719c8c55210e042e940d69a` | see the rehearsal record |
+| L1 NODL (`L1_NODL`) | `0x6dd0E17ec6fE56c5f58a0Fe2Bb813B9b5cc25990` | `0xE057bF2EAa2A53e8b942Fc9bE327b16088Ac0baC` |
+| L2 NODL (`NODL`) | `0xBD4372e44c5eE654dd838304006E1f0f69983154` | `0x2c1B65dA72d5Cf19b41dE6eDcCFB7DD83d1B529E` |
+| Old L2 Bridge | `0x2c1B65dA72d5Cf19b41dE6eDcCFB7DD83d1B529E` | see the rehearsal record |
+
+> **Same address, different contract.** `0x2c1B…529E` is the old L2 *bridge* on mainnet and the NODL
+> *token* on chain 312. Check the chain before pasting it into a Safe transaction.
+
+Chain 300 (the previous Sepolia testnet) is [shut down](https://www.zksync.io/blog/zksync-era-testnet-chain-312).
+Its addresses are kept in [sepolia-rehearsal-status.md](sepolia-rehearsal-status.md).
 
 ## Pre-deployment validation
 
@@ -79,49 +91,85 @@ L2 address in the proof.
 
    ```bash
    ./ops/check_zksync_deprecation.sh mainnet
-   ./ops/check_zksync_deprecation.sh sepolia
+   ./ops/check_zksync_deprecation.sh testnet
+   ```
+4. Testnet fork suite, against the chain 312 Bridgehub:
+
+   ```bash
+   SEPOLIA_RPC_URL=https://sepolia.gateway.tenderly.co forge test --match-contract L1BridgeTestnetForkTest -vv
    ```
 
-## Sepolia rehearsal
+## Testnet rehearsal
 
-Run the full loop on Sepolia first — it is also the early-warning environment, since zkSync ships
-protocol upgrades to testnet before mainnet. **Status: passed 2026-07-17** (see
-`ops/sepolia-rehearsal-status.md` if present in your checkout).
+Rehearsed on chain 312 with the evidence in
+[testnet-312-rehearsal-status.md](testnet-312-rehearsal-status.md). An earlier rehearsal passed on
+chain 300 on 2026-07-17 ([record](sepolia-rehearsal-status.md)).
 
-1. **Deploy fresh L2 + L1** via `ops/deploy_L1L2_bridge.sh` with `BRIDGEHUB`, `L2_CHAIN_ID=300`,
-   and `LEGACY_BRIDGE` set to the current Sepolia L1 bridge. Unset/clear `L1_BRIDGE` and `L2_BRIDGE`
-   in `.env` so both are redeployed (reuse existing `L1_NODL` / `NODL` tokens).
-   - L2 deploy on zkSync: skip L1-only contracts that break zkSync compile, e.g.
-     `forge script ... --skip src/swarms/SwarmRegistryL1Upgradeable.sol test`
-   - After L1 deploy: `initialize(newL1Bridge)` on the new L2Bridge.
-2. **Deposit → L2 mint** — approve L1 NODL to the new L1 bridge, deposit with Bridgehub fee.
-3. **Withdraw → finalize** — approve L2 NODL to the new L2 bridge (`burnFrom`), withdraw on L2,
-   wait for batch + proof (`zks_getL2ToL1LogProof`; proof may be available before `ethExecuteTxHash`
-   is populated), `finalizeWithdrawal` on the new L1 bridge.
-4. **Failed deposit → claim** — Bridgehub rejects absurdly low `_l2TxGasLimit` at enqueue
-   (`TxnBodyGasLimitNotEnoughGas`). On Sepolia we forced failure by **pausing L2** before the
-   enqueued `finalizeDeposit` executed, then `claimFailedDeposit` after the failed L2 tx lands in
-   an L1 batch (~2h on Sepolia testnet). Allow time for batch commit before claiming.
-5. **Legacy replay guard** — the old Sepolia bridge had no prior finalized withdrawals, so the
-   rehearsal finalized a fresh withdrawal on the **old** L1 bridge, then replayed the same proof on
-   the new bridge → must revert `WithdrawalFinalizedOnLegacyBridge`.
-6. **When zkSync enforces the deprecation on testnet** (watch the canary), rerun steps 2–3.
-   That is the real-world proof the new bridge survives the cutoff — schedule the mainnet
-   cutover only after this passes.
+`ops/rehearse_bridge_testnet.sh` drives each step and keeps its state in `.env-testnet312`, never in
+`.env`. Pair A stands in for today's live bridge, pair B is the cutover deployment.
+
+```bash
+export SIGNER="--account <foundry keystore>"   # otherwise every transaction prompts for a raw key
+./ops/rehearse_bridge_testnet.sh init <deployer>
+```
+
+| # | Step | Proves |
+| --- | --- | --- |
+| 1 | `fund-l2 0.05` | Direct Bridgehub path delivers ETH to L2 |
+| 2 | `deploy`, `grant A`, `deposit A 10`, `withdraw A 5`, `withdraw A 3` | The bridge being replaced works, with one withdrawal to finalize and one left in flight |
+| 3 | `finalize A <5 NODL tx>` | Withdrawal pays out on the old bridge |
+| 4 | `cutover-deploy`, `grant B`, `deposit B 10`, `withdraw B 2` | `REDEPLOY=1` path, `LEGACY_BRIDGE` set on-chain, new pair mints |
+| 5 | `replay <5 NODL tx>`, `replay <3 NODL tx>` | B rejects A's withdrawals, whether or not A already paid them |
+| 6 | `pause L2 A`, `finalize A <3 NODL tx>` | Drain: an in-flight withdrawal still pays out after the pause |
+| 7 | `deposit A 1`, then `claim A <L2 tx>` | A deposit made after the pause fails on L2 and is refunded |
+| 8 | `pause L1 A`, `revoke A` | Old bridge neutralized, last |
+| 9 | `finalize B <2 NODL tx>` | Withdrawal pays out on the new bridge, after A is gone |
+
+`finalize` and `claim` need the L2 batch to be **executed** on L1, anywhere from 40 minutes to 4.5 hours on chain 312.
+A proof can be returned before that, but the L1 call still reverts.
+
+**Testnet cannot rehearse enforcement.** Chain 312 rejects the legacy `requestL2Transaction` for every
+caller with `OnlyEraSupported()`, by design, and never accepted it. The new bridge working there shows
+that it does not depend on the legacy path. It says nothing about when mainnet will enforce, so the
+mainnet canary is the only signal for that, and the cutover should not wait for a testnet one.
+
+### Learnings that apply to mainnet
+
+- **Read `LEGACY_BRIDGE()` back from the chain.** The first pair B was deployed with it set to zero
+  while the script's log showed the right address. Forge only auto-loads a file named `.env`, and the
+  value from another `ENV_FILE` was not exported. The script now exports the whole file and stops
+  before `initialize` if the on-chain value differs. The value is immutable, so the fix is a redeploy.
+- **Forge can underestimate L1 deploy gas.** On Sepolia the `L1Bridge` deploy used 8,166,461 gas while
+  forge budgeted 1,535,452, so it ran out of gas. Sepolia's current fork appears to charge far more
+  for code storage than forge's local EVM. The script passes `--skip-simulation` so that the node
+  estimates instead. Budget for the higher figure on mainnet too.
+- **Forge overestimates zkSync deploy cost.** It quoted 0.037 ETH for the L2 bridge, which cost
+  under 0.0001 ETH. Do not top up the deployer to match its estimate.
+- **A deposit that hits a paused L2 bridge loses its L2 fee.** It reverted with `EnforcedPause` and
+  consumed its entire 750,000 gas limit. `claimFailedDeposit` returns the NODL, not the ETH fee,
+  which is another reason to repoint the app before pausing.
+- **Use a dedicated RPC.** A free Sepolia endpoint began returning Cloudflare `403` pages mid-rehearsal.
+- **`-i 1` no longer parses** in foundry-zksync 1.3.5 (`encode length mismatch`). The scripts use
+  `--interactives 1`, or a keystore through `SIGNER`.
+- **"Verification successful" only means the source was submitted.** Check the explorer page.
 
 ### What the rehearsal did not cover
 
-- **Safe-mediated grants.** The Sepolia deployer holds `DEFAULT_ADMIN_ROLE` on the Sepolia tokens,
+- **Safe-mediated grants.** The testnet deployer holds `DEFAULT_ADMIN_ROLE` on the testnet tokens,
   so the rehearsal granted `MINTER_ROLE` straight from the deployer key. On mainnet that role is
   Safe-held and the deployer holds nothing, so the whole privileged path below is unrehearsed.
   Dry-run each Safe transaction (Tenderly or a fork) before executing it.
-- **Draining in-flight withdrawals.** The rehearsal had no meaningful withdrawal backlog on the
-  old Sepolia bridge, so step 5.2 below was never exercised under load.
+- **Draining under load.** The drain was exercised with a single in-flight withdrawal, not a backlog
+  from many users.
+- **L2 source verification.** No contract-verifier URL for chain 312 was confirmed, so L2
+  verification was skipped. Mainnet's verifier is unaffected.
 
 ## Mainnet cutover sequence
 
-Deposits in flight are unaffected throughout (priority ops already enqueued execute on L2
-regardless). The ordering below exists to stop users being stranded mid-withdrawal.
+The ordering below exists to stop users being stranded mid-transfer, in either direction. Pausing the
+old **L2** bridge blocks `finalizeDeposit` as well as `withdraw`, while the old L1 bridge has to stay
+unpaused for the drain and so keeps accepting deposits. Any old-bridge deposit that reaches L2 after
+that pause **fails** and needs `claimFailedDeposit`.
 
 The deploy scripts **only deploy**. Every privileged call is a Safe transaction, because
 `DEFAULT_ADMIN_ROLE` on both NODL tokens and ownership of both bridges are Safe-held on mainnet —
@@ -165,8 +213,9 @@ the deployer EOA holds nothing. The scripts print the required calldata; execute
      Then for each `l2DepositTxHash` (topic 1), check the L2 status via
      `zks_getTransactionReceipt` on `https://mainnet.era.zksync.io`; anything failed or missing
      needs `claimFailedDeposit` on the old bridge before it loses `MINTER_ROLE`.
-   - Confirm deployer funding: L1 deployment is ~1.4M gas, so budget **≥0.05 ETH** on L1 for
-     headroom against a gas spike mid-cutover, plus ~0.02 ETH on zkSync.
+   - Confirm deployer funding: L1 deployment took ~8.2M gas on Sepolia (~1.4M under the older
+     gas schedule), which is 0.08 ETH at 10 gwei. Budget **≥0.15 ETH** on L1 for headroom against
+     a gas spike mid-cutover, plus ~0.02 ETH on zkSync.
    - Set `BRIDGEHUB`, `L2_CHAIN_ID=324`, `LEGACY_BRIDGE=0x2D02b651Ea9630351719c8c55210e042e940d69a`,
      and **clear `L1_BRIDGE` / `L2_BRIDGE`** so both are redeployed. Run with `REDEPLOY=1`, which
      enforces exactly these conditions instead of warning.
@@ -178,24 +227,26 @@ the deployer EOA holds nothing. The scripts print the required calldata; execute
    `grantRole(MINTER_ROLE, newL1Bridge)` on L1 NODL `0x6dd0E17ec6fE56c5f58a0Fe2Bb813B9b5cc25990`.
 4. **Initialize + verify.** From the zkSync Safe, `initialize(newL1Bridge)` on the new L2 bridge
    (one-shot, `onlyOwner`). Confirm explorer verification succeeded on both contracts and that
-   constructor wiring reads back correctly, then run one small smoke deposit (L1 approve +
+   constructor wiring, `LEGACY_BRIDGE()` included, reads back correctly, then run one small smoke deposit (L1 approve +
    Bridgehub fee) and confirm it mints on L2.
-5. **Neutralize the old bridges — ordered, not rushed.** Read the in-flight section below first;
+5. **Repoint** the frontend/app and any off-chain services to the new L1 and L2 bridge addresses, so
+   that no new deposit goes to the old L1 bridge once its L2 side is paused.
+6. **Neutralize the old bridges — ordered, not rushed.** Read the in-flight section below first;
    the old L1 bridge is paused **last**, after a drain, not in the same breath as the deploy.
-   1. zkSync Safe: `pause()` the old L2 bridge `0x2c1B65dA72d5Cf19b41dE6eDcCFB7DD83d1B529E`.
-      Stops new burns into a path only the old L1 bridge can settle.
-   2. **Drain.** Finalize every already-initiated old-L2 withdrawal on the **old L1 bridge**.
-      Wait out Era's L2→L1 execute latency until no unfinalized old-L2 withdrawals remain.
+   1. Wait until every old-bridge deposit has executed on L2 (minutes), then zkSync Safe: `pause()`
+      the old L2 bridge `0x2c1B65dA72d5Cf19b41dE6eDcCFB7DD83d1B529E`. Stops new burns into a path
+      only the old L1 bridge can settle.
+   2. **Drain.** Finalize every already-initiated old-L2 withdrawal on the **old L1 bridge**, and
+      `claimFailedDeposit` any deposit that failed because it arrived after the pause (scan
+      `DepositInitiated` again). Wait out Era's L2→L1 execute latency until neither remains.
    3. Ethereum Safe: `pause()` the old L1 bridge `0x2D02b651Ea9630351719c8c55210e042e940d69a`,
-      then `revokeRole(MINTER_ROLE, oldL1Bridge)` on L1 NODL.
-   4. zkSync Safe: `revokeRole(MINTER_ROLE, oldL2Bridge)` on L2 NODL.
+      then scan `DepositInitiated` once more for deposits that landed just before it.
+   4. Ethereum Safe: `revokeRole(MINTER_ROLE, oldL1Bridge)` on L1 NODL.
+   5. zkSync Safe: `revokeRole(MINTER_ROLE, oldL2Bridge)` on L2 NODL.
 
-   Do not announce the new bridge until 5.1 has executed, so users stop being routed at the old
-   L2 bridge; the drain in 5.2 may then run for hours without stranding anyone new.
-6. **Repoint** the frontend/app and any off-chain services to the new L1 and L2 bridge addresses.
+   The drain in 6.2 may run for hours without stranding anyone new.
 7. **Post-checks**: new-bridge deposit mints on L2; a fresh L2 withdrawal finalizes on the new
-   bridge; replaying an old finalized withdrawal reverts (`InvalidProof` via the sender pin, or
-   `WithdrawalFinalizedOnLegacyBridge` if the L2 address were ever reused).
+   bridge; replaying an old finalized withdrawal reverts `WithdrawalFinalizedOnLegacyBridge`.
 
 ### In-flight withdrawals — drain before pausing the old L1 bridge
 
@@ -206,7 +257,7 @@ They can only ever be finalized on the old L1 bridge.
 
 Pausing the old L1 bridge therefore **strands every in-flight withdrawal**: burned on L2, with no
 L1 instance that will pay out. This is the opposite of the "keep the gap short" instinct that
-applies when the L2 bridge address is reused, and it drives the ordering in step 5 above.
+applies when the L2 bridge address is reused, and it drives the ordering in step 6 above.
 
 The counter-risk that motivated a short gap — the same withdrawal finalizing on both instances —
 does not apply here, again because of the sender pin: while the old L1 bridge is still live, the
@@ -223,16 +274,16 @@ If an old-bridge deposit fails on L2 *after* the old bridge was paused, the Safe
 `claimFailedDeposit`, then re-pause. Refunds live in the old bridge's `depositAmount` map and are
 not portable to the new deployment.
 
-The same escape hatch covers a withdrawal missed by the step 5.2 drain: unpause the old L1 bridge,
+The same escape hatch covers a withdrawal missed by the step 6.2 drain: unpause the old L1 bridge,
 re-grant `MINTER_ROLE`, `finalizeWithdrawal`, then re-pause and re-revoke. Keep this in mind before
 revoking the role — a straggler is recoverable, but only through a multi-signature round trip.
 
 ## Monitoring until the cutoff
 
-- Run `ops/check_zksync_deprecation.sh` (mainnet + sepolia) on a cron/CI schedule. It reports the
+- Run `ops/check_zksync_deprecation.sh` on a cron/CI schedule, with `mainnet` as the signal that matters. It reports the
   Era protocol version and whether the deprecated entrypoint still accepts calls; it exits
   non-zero the moment enforcement is detected.
 - Watch the [zksync-developers announcements](https://github.com/zkSync-Community-Hub/zksync-developers/discussions)
   for the enforcement upgrade notice.
-- As of 2026-07-28: mainnet is protocol v29.5, Sepolia v29.1 — the legacy entrypoint is still
-  accepted on both, so the step 6 rehearsal gate above has not opened yet.
+- As of 2026-12-27: mainnet is protocol v34.2 (v33.0 on 2026-12-21) and still accepts the legacy
+  entrypoint. Chain 312 is v34.0 and rejects it by design, which is not enforcement (see "Testnet rehearsal").

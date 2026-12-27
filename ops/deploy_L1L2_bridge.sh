@@ -8,8 +8,17 @@
 # - Private key available for interactive signing (-i flag)
 #
 # Usage: deploy_L1L2_bridge.sh
+#        ENV_FILE=.env-testnet312 deploy_L1L2_bridge.sh   # keep a rehearsal's state out of .env
 
 set -euo pipefail
+
+ENV_FILE="${ENV_FILE:-.env}"
+
+# L1-only sources that do not compile for zkSync (EXTCODECOPY via solady SSTORE2).
+ZK_SKIP=(--skip src/swarms/SwarmRegistryL1Upgradeable.sol --skip test)
+# Signing: prompts for the raw key by default. SIGNER="--account <name>" uses a foundry keystore instead.
+read -r -a FORGE_SIGN <<< "${SIGNER:---interactives 1}"
+read -r -a CAST_SIGN <<< "${SIGNER:--i}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -50,19 +59,23 @@ update_env() {
     local key="$1"
     local value="$2"
     
-    if grep -q "^$key=" .env; then
+    if grep -q "^$key=" "$ENV_FILE"; then
         # Update existing line (cross-platform sed)
         if [[ "$OSTYPE" == "darwin"* ]]; then
-            sed -i '' "s/^$key=.*/$key=$value/" .env
+            sed -i '' "s/^$key=.*/$key=$value/" "$ENV_FILE"
         else
-            sed -i "s/^$key=.*/$key=$value/" .env
+            sed -i "s/^$key=.*/$key=$value/" "$ENV_FILE"
         fi
     else
         # Add new line
-        echo "$key=$value" >> .env
+        echo "$key=$value" >> "$ENV_FILE"
     fi
-    print_info "Updated .env: $key=$value"
+    print_info "Updated $ENV_FILE: $key=$value"
 }
+
+# Export everything: forge only auto-loads a file literally named .env, so with any other ENV_FILE an
+# unexported optional variable (LEGACY_BRIDGE) would silently fall back to its default.
+load_env() { set -a; source "$ENV_FILE"; set +a; }
 
 # Function to verify L1 contract
 verify_l1_contract() {
@@ -119,12 +132,12 @@ main() {
     print_info "Starting NODL Bridge deployment orchestration..."
     echo
     
-    if [ ! -f .env ]; then
-        print_error ".env file not found!"
+    if [ ! -f "$ENV_FILE" ]; then
+        print_error "$ENV_FILE file not found!"
         exit 1
     fi
     
-    source .env
+    load_env
     
     L1_RPC="${L1_RPC:?Please set L1_RPC in .env}"
     L2_RPC="${L2_RPC:?Please set L2_RPC in .env}"
@@ -153,7 +166,7 @@ main() {
         # resumed run, but silently does nothing on a cutover where both point at the LIVE bridges.
         if [ -n "${L1_BRIDGE:-}" ] || [ -n "${L2_BRIDGE:-}" ]; then
             print_error "REDEPLOY=1 but L1_BRIDGE/L2_BRIDGE are set - the deploy steps would be skipped."
-            print_error "Clear both in .env (keep LEGACY_BRIDGE pointing at the old L1 bridge)."
+            print_error "Clear both in $ENV_FILE (keep LEGACY_BRIDGE pointing at the old L1 bridge)."
             exit 1
         fi
     fi
@@ -176,7 +189,7 @@ main() {
         print_info "Admin: $NODL_ADMIN"
         print_info "Minter: $NODL_MINTER"
         
-        if forge script script/DeployL2Nodl.s.sol --zksync --rpc-url "$L2_RPC" --zk-optimizer -i 1 --broadcast | tee "$LOG_FILE"; then
+        if forge script script/DeployL2Nodl.s.sol --zksync "${ZK_SKIP[@]}" --rpc-url "$L2_RPC" --zk-optimizer "${FORGE_SIGN[@]}" --broadcast | tee "$LOG_FILE"; then
             NODL_ADDR=$(extract_address "$LOG_FILE" "NODL")
             if [ -n "$NODL_ADDR" ]; then
                 update_env "NODL" "$NODL_ADDR"
@@ -200,7 +213,7 @@ main() {
     verify_l2_contract "$NODL_ADDR" "src/NODL.sol" "NODL" "$CONSTRUCTOR_ARGS"
     
     # Re-source .env to get updated NODL
-    source .env
+    load_env
     
     # =================================================================
     # STEP 1: Deploy L1 NODL Token
@@ -217,7 +230,7 @@ main() {
         print_info "Admin: $NODL_ADMIN"
         print_info "Minter: $NODL_MINTER"
         
-        if forge script script/DeployL1NODL.s.sol -i 1 --broadcast --rpc-url "$L1_RPC" | tee "$LOG_FILE"; then
+        if forge script script/DeployL1NODL.s.sol "${FORGE_SIGN[@]}" --broadcast --skip-simulation --rpc-url "$L1_RPC" | tee "$LOG_FILE"; then
             L1_NODL_ADDR=$(extract_address "$LOG_FILE" "L1Nodl")
             if [ -n "$L1_NODL_ADDR" ]; then
                 update_env "L1_NODL" "$L1_NODL_ADDR"
@@ -255,7 +268,7 @@ main() {
         print_info "Owner: $L2_BRIDGE_OWNER"
         print_info "NODL Token: $NODL"
         
-        if forge script script/DeployL2Bridge.s.sol --zksync --rpc-url "$L2_RPC" --zk-optimizer -i 1 --broadcast | tee "$LOG_FILE"; then
+        if forge script script/DeployL2Bridge.s.sol --zksync "${ZK_SKIP[@]}" --rpc-url "$L2_RPC" --zk-optimizer "${FORGE_SIGN[@]}" --broadcast | tee "$LOG_FILE"; then
             L2_BRIDGE_ADDR=$(extract_address "$LOG_FILE" "L2Bridge")
             if [ -n "$L2_BRIDGE_ADDR" ]; then
                 update_env "L2_BRIDGE" "$L2_BRIDGE_ADDR"
@@ -280,7 +293,7 @@ main() {
     verify_l2_contract "$L2_BRIDGE_ADDR" "src/bridge/L2Bridge.sol" "L2Bridge" "$CONSTRUCTOR_ARGS"
     
     # Re-source .env to get updated L2_BRIDGE
-    source .env
+    load_env
     
     # =================================================================
     # STEP 5: Deploy L1 Bridge
@@ -306,7 +319,9 @@ main() {
             print_warning "LEGACY_BRIDGE not set — only correct for a first-ever deployment; see ops/bridgehub-migration-cutover.md"
         fi
         
-        if forge script script/DeployL1Bridge.s.sol -i 1 --broadcast --rpc-url "$L1_RPC" | tee "$LOG_FILE"; then
+        # --skip-simulation: let the L1 node estimate gas. Forge's local EVM can lag the chain's fork
+        # (Sepolia, late 2026) and underprice code deposit, so the deploy runs out of gas.
+        if forge script script/DeployL1Bridge.s.sol "${FORGE_SIGN[@]}" --broadcast --skip-simulation --rpc-url "$L1_RPC" | tee "$LOG_FILE"; then
             L1_BRIDGE_ADDR=$(extract_address "$LOG_FILE" "L1Bridge")
             if [ -n "$L1_BRIDGE_ADDR" ]; then
                 update_env "L1_BRIDGE" "$L1_BRIDGE_ADDR"
@@ -321,6 +336,17 @@ main() {
         fi
     fi
     
+    # LEGACY_BRIDGE is immutable, so catch a wrong value before the L2 bridge is initialized to this one.
+    if [ -n "${LEGACY_BRIDGE:-}" ]; then
+        ONCHAIN_LEGACY=$(cast call "$L1_BRIDGE_ADDR" "LEGACY_BRIDGE()(address)" --rpc-url "$L1_RPC")
+        if [ "$(cast to-check-sum-address "$ONCHAIN_LEGACY")" != "$(cast to-check-sum-address "$LEGACY_BRIDGE")" ]; then
+            print_error "L1 bridge $L1_BRIDGE_ADDR has LEGACY_BRIDGE=$ONCHAIN_LEGACY, expected $LEGACY_BRIDGE."
+            print_error "Do not use it: clear L1_BRIDGE in $ENV_FILE (keep L2_BRIDGE) and rerun without REDEPLOY=1."
+            exit 1
+        fi
+        print_success "On-chain LEGACY_BRIDGE: $ONCHAIN_LEGACY"
+    fi
+
     # =================================================================
     # STEP 6: Verify L1 Bridge
     # =================================================================
@@ -346,7 +372,7 @@ main() {
         print_info "Execute this from the Safe, to $L2_BRIDGE_ADDR:"
         cast calldata "initialize(address)" "$L1_BRIDGE_ADDR"
         print_warning "The L2 bridge is INERT until the Safe executes it."
-    elif cast send -i "$L2_BRIDGE_ADDR" "initialize(address)" "$L1_BRIDGE_ADDR" --rpc-url "$L2_RPC"; then
+    elif cast send "${CAST_SIGN[@]}" "$L2_BRIDGE_ADDR" "initialize(address)" "$L1_BRIDGE_ADDR" --rpc-url "$L2_RPC"; then
         print_success "L2 Bridge initialized successfully"
     else
         print_error "L2 Bridge initialization failed"
