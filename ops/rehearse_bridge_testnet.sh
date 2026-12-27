@@ -58,9 +58,7 @@ L1_RPC=https://sepolia.gateway.tenderly.co
 L2_RPC=https://rpc.zksync-era-testnet.zksync.dev
 L1_CHAIN_ID=11155111
 L2_CHAIN_ID=312
-L2_CHAIN_NAME=312
-# Unconfirmed: only used for L2 verification, which needs ETHERSCAN_API_KEY
-L2_VERIFIER_URL=https://block-explorer-api.zksync-era-testnet.zksync.dev/api
+L2_VERIFIER_URL=https://explorer-api.zksync-era-testnet.zksync.dev/contract_verification
 BRIDGEHUB=0xF49C690785b9fE5261d786237348A66896e2F477
 L1_MAILBOX=0xbB94d8F4080d5CD34d6215399f26771990f38A1d
 L1_NODL=0xE057bF2EAa2A53e8b942Fc9bE327b16088Ac0baC

@@ -151,7 +151,12 @@ mainnet canary is the only signal for that, and the cutover should not wait for 
 - **Use a dedicated RPC.** A free Sepolia endpoint began returning Cloudflare `403` pages mid-rehearsal.
 - **`-i 1` no longer parses** in foundry-zksync 1.3.5 (`encode length mismatch`). The scripts use
   `--interactives 1`, or a keystore through `SIGNER`.
-- **"Verification successful" only means the source was submitted.** Check the explorer page.
+- **Verify L2 source with `ops/verify_zksync_contracts.py`, not `forge verify-contract`.** The zkSync
+  verifier rejects forge's input (`settings.remappings` is not supported). The deploy script now uses
+  the helper. Set `L2_VERIFIER_URL` to
+  `https://zksync2-mainnet-explorer.zksync.io/contract_verification` on mainnet, or
+  `https://explorer-api.zksync-era-testnet.zksync.dev/contract_verification` on chain 312.
+- **For L1, "Verification successful" only means the source was submitted.** Check the explorer page.
 
 ### What the rehearsal did not cover
 
@@ -161,8 +166,6 @@ mainnet canary is the only signal for that, and the cutover should not wait for 
   Dry-run each Safe transaction (Tenderly or a fork) before executing it.
 - **Draining under load.** The drain was exercised with a single in-flight withdrawal, not a backlog
   from many users.
-- **L2 source verification.** No contract-verifier URL for chain 312 was confirmed, so L2
-  verification was skipped. Mainnet's verifier is unaffected.
 
 ## Mainnet cutover sequence
 

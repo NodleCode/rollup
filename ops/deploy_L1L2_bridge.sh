@@ -114,17 +114,13 @@ verify_l2_contract() {
     
     print_info "Verifying L2 contract $contract_name at $address..."
     
-    if [ -n "${ETHERSCAN_API_KEY:-}" ]; then
-        if forge verify-contract --zksync --chain "$L2_CHAIN_NAME" "$address" "$contract_path:$contract_name" \
-            --verifier zksync --verifier-url "$L2_VERIFIER_URL" \
-            --etherscan-api-key "$ETHERSCAN_API_KEY" \
-            --constructor-args "$constructor_args"; then
-            print_success "L2 contract verification successful"
-        else
-            print_warning "L2 verification failed, but continuing deployment"
-        fi
+    # Not `forge verify-contract`: the zkSync verifier rejects the remappings in its standard JSON.
+    if python3 ops/verify_zksync_contracts.py --address "$address" \
+        --contract "$contract_path:$contract_name" --constructor-args "$constructor_args" \
+        --verifier-url "$L2_VERIFIER_URL"; then
+        print_success "L2 contract verification successful"
     else
-        print_warning "ETHERSCAN_API_KEY not set, skipping L2 verification"
+        print_warning "L2 verification failed, but continuing deployment"
     fi
 }
 
@@ -144,7 +140,7 @@ main() {
     L2_VERIFIER_URL="${L2_VERIFIER_URL:?Please set L2_VERIFIER_URL in .env}"
     
     # Check required environment variables
-    required_vars=("NODL_ADMIN" "NODL_MINTER" "L2_BRIDGE_OWNER" "L1_MAILBOX" "BRIDGEHUB" "L2_CHAIN_ID" "L1_BRIDGE_OWNER" "L1_CHAIN_ID" "L2_CHAIN_NAME")
+    required_vars=("NODL_ADMIN" "NODL_MINTER" "L2_BRIDGE_OWNER" "L1_MAILBOX" "BRIDGEHUB" "L2_CHAIN_ID" "L1_BRIDGE_OWNER" "L1_CHAIN_ID")
     for var in "${required_vars[@]}"; do
         if [ -z "${!var:-}" ]; then
             print_error "Required environment variable $var is not set!"

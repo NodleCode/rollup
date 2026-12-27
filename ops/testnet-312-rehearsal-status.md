@@ -30,6 +30,7 @@ The discarded pair still holds `MINTER_ROLE` on the testnet tokens. Do not use i
 | Deposit 10 on the discarded B → L2 mint | ✅ ~2.5 min | L1 `0xbf6df31c19b9f119d90e42023eff11a760c91af275eaa8d51d0984cbb7d6286e` / L2 `0xd4344697dbbde0164fdcce240af25842b365034c406a3fb5db858469f433186f` |
 | Replay A's withdrawal on the discarded B | ✅ `InvalidProof` | Simulated. Blocked by the L2 sender pin alone, with no legacy guard |
 | Cutover deploy, second try | ✅ guard set on-chain | L2 `0x18661548b424a859e0028680024e42efae3fde4cd983ab85d05a44d1350a9ad3`, L1 `0x65da74593822b5cb8c3f7422020a685cb39c166832cf63ddd912dcb8f0bfeea7` (8,166,701 gas), initialize `0x36184161c4b1f9042671ae6c9c3aae706260c26cc93e26b466c0807465d1fd41` |
+| L2 source verification, B and L2 NODL | ✅ | Run after the rehearsal with `ops/verify_zksync_contracts.py`, no API key. `forge verify-contract` was rejected |
 | Grant roles to B | ✅ | L1 `0xfb2a69377d79b88ababe54b7292635650206dbb7d4d9cee1433f4ce37e6fc042` / L2 `0xb93d5498f162d38c86407c50e96bed66810bc4d96fb5d4d7cb47f95ec6ab77e6` |
 | Deposit 10 on B → L2 mint | ✅ | L1 `0x2de63050c2a2d880a4e114e80a51d4966b5d7696b3147ec2f5a1c6da586663a9` / L2 `0xb4fd55ea8c41152537a80b8d12e2180b37858bf460c79878c6b9eb37e5d5543b` |
 | Replay A's paid withdrawal on B | ✅ `WithdrawalFinalizedOnLegacyBridge` | Simulated, batch 936 / index 14 |
