@@ -83,4 +83,4 @@ N_PAYMENT_PERIOD=86400 \
 python3 ops/verify_zksync_contracts.py --broadcast broadcast/DeployPaymentZkSync.s.sol/324/run-latest.json --verifier-url https://zksync2-mainnet-explorer.zksync.io/contract_verification
 ```
 
-For Sepolia, use `testnet` without `CONFIRM_MAINNET`, the Sepolia values above, `broadcast/DeployPaymentZkSync.s.sol/300/run-latest.json` and `--verifier-url https://explorer.sepolia.era.zksync.dev/contract_verification`.
+For testnet, use `testnet` without `CONFIRM_MAINNET`, `broadcast/DeployPaymentZkSync.s.sol/312/run-latest.json` and `--verifier-url https://explorer-api.zksync-era-testnet.zksync.dev/contract_verification`. Testnet is now ZKsync Era Testnet (chain 312), a fresh chain: the Sepolia record above is historical and none of its contracts exist there. Its NODL is `0x2c1B65dA72d5Cf19b41dE6eDcCFB7DD83d1B529E`, which on mainnet is the old L2 bridge.

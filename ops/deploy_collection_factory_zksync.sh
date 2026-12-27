@@ -74,6 +74,8 @@ set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=ops/zksync_testnet.sh
+source "$SCRIPT_DIR/zksync_testnet.sh"
 
 NETWORK="${1:-testnet}"
 BROADCAST="${2:-}"
@@ -81,8 +83,8 @@ BROADCAST="${2:-}"
 case "$NETWORK" in
   testnet)
     ENV_FILE=".env-test"
-    EXPLORER_URL="https://sepolia.explorer.zksync.io"
-    VERIFIER_URL="https://explorer.sepolia.era.zksync.dev/contract_verification"
+    EXPLORER_URL="$ERA_TESTNET_EXPLORER"
+    VERIFIER_URL="$ERA_TESTNET_VERIFIER"
     ;;
   mainnet)
     ENV_FILE=".env-prod"
@@ -167,6 +169,10 @@ preflight_checks() {
 
   if [[ "$DEPLOYER_PRIVATE_KEY" != 0x* ]]; then
     export DEPLOYER_PRIVATE_KEY="0x${DEPLOYER_PRIVATE_KEY}"
+  fi
+
+  if [ "$NETWORK" = "testnet" ]; then
+    require_testnet_chain "${L2_RPC:-$ERA_TESTNET_RPC}"
   fi
 
   # Mainnet guardrail: require explicit confirmation before an irreversible
@@ -349,8 +355,8 @@ deploy_contracts() {
     RPC_URL="${L2_RPC:-https://mainnet.era.zksync.io}"
     CHAIN_ID="324"
   else
-    RPC_URL="${L2_RPC:-https://rpc.ankr.com/zksync_era_sepolia}"
-    CHAIN_ID="300"
+    RPC_URL="${L2_RPC:-$ERA_TESTNET_RPC}"
+    CHAIN_ID="$ERA_TESTNET_CHAIN_ID"
   fi
 
   FORGE_ARGS=(
@@ -413,7 +419,7 @@ verify_deployment() {
   if [ "$NETWORK" = "mainnet" ]; then
     RPC_URL="${L2_RPC:-https://mainnet.era.zksync.io}"
   else
-    RPC_URL="${L2_RPC:-https://rpc.ankr.com/zksync_era_sepolia}"
+    RPC_URL="${L2_RPC:-$ERA_TESTNET_RPC}"
   fi
 
   local ADMIN_ROLE_HASH="0x0000000000000000000000000000000000000000000000000000000000000000"
@@ -492,7 +498,7 @@ smoke_test_createCollection() {
   if [ "$NETWORK" = "mainnet" ]; then
     rpc="${L2_RPC:-https://mainnet.era.zksync.io}"
   else
-    rpc="${L2_RPC:-https://rpc.ankr.com/zksync_era_sepolia}"
+    rpc="${L2_RPC:-$ERA_TESTNET_RPC}"
   fi
 
   # Determine which private key holds OPERATOR_ROLE for signing.
@@ -574,7 +580,7 @@ verify_source_code() {
   if [ "$NETWORK" = "mainnet" ]; then
     CHAIN_ID="324"
   else
-    CHAIN_ID="300"
+    CHAIN_ID="$ERA_TESTNET_CHAIN_ID"
   fi
 
   # Skips must return 0: main() calls this unguarded under `set -e`, and a

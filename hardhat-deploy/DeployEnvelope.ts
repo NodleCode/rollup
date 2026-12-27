@@ -26,7 +26,7 @@ import { deployContract } from "./utils";
  * Usage:
  *   yarn hardhat deploy-zksync \
  *     --script DeployEnvelope.ts \
- *     --network zkSyncSepoliaTestnet
+ *     --network zkSyncEraTestnet
  */
 module.exports = async function (hre: HardhatRuntimeEnvironment) {
   const ZERO = "0x0000000000000000000000000000000000000000";

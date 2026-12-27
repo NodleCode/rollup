@@ -24,6 +24,8 @@ set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=ops/zksync_testnet.sh
+source "$SCRIPT_DIR/zksync_testnet.sh"
 
 ADDRESS="${1:-}"
 NETWORK="${2:-testnet}"
@@ -31,14 +33,19 @@ NETWORK="${2:-testnet}"
 [ -n "$ADDRESS" ] || { echo "Usage: $0 <address> [testnet|mainnet]"; exit 1; }
 
 case "$NETWORK" in
-  testnet) RPC="${L2_RPC:-https://sepolia.era.zksync.dev}"
-           VERIFIER="https://explorer.sepolia.era.zksync.dev/contract_verification" ;;
+  testnet) RPC="${L2_RPC:-$ERA_TESTNET_RPC}"
+           VERIFIER="$ERA_TESTNET_VERIFIER" ;;
   mainnet) RPC="${L2_RPC:-https://mainnet.era.zksync.io}"
            VERIFIER="https://zksync2-mainnet-explorer.zksync.io/contract_verification" ;;
   *) echo "Unknown network '$NETWORK'. Use testnet or mainnet."; exit 1 ;;
 esac
 
 cd "$PROJECT_ROOT"
+
+if [ "$NETWORK" = "testnet" ]; then
+  require_testnet_chain "$RPC"
+  require_testnet_code "fundraiser" "$ADDRESS" "$RPC"
+fi
 
 # The helper builds its standard JSON from the whole tree, so the L1-only contracts
 # zksolc rejects are moved aside exactly as the deploy scripts do.

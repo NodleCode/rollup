@@ -37,6 +37,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=ops/zksync_testnet.sh
+source "$SCRIPT_DIR/zksync_testnet.sh"
 
 # =============================================================================
 # Parse Arguments
@@ -67,9 +69,9 @@ done
 case "$NETWORK" in
   testnet)
     ENV_FILE=".env-test"
-    HH_NETWORK="zkSyncSepoliaTestnet"
-    DEFAULT_RPC="https://rpc.ankr.com/zksync_era_sepolia"
-    VERIFIER_URL="https://explorer.sepolia.era.zksync.dev/contract_verification"
+    HH_NETWORK="zkSyncEraTestnet"
+    DEFAULT_RPC="$ERA_TESTNET_RPC"
+    VERIFIER_URL="$ERA_TESTNET_VERIFIER"
     ;;
   mainnet)
     ENV_FILE=".env-prod"
@@ -128,6 +130,11 @@ RPC_URL="${L2_RPC:-$DEFAULT_RPC}"
 VERIFIER_URL="${L2_VERIFIER_URL:-$VERIFIER_URL}"
 OWNER="${ENVELOPE_OWNER:-$L2_ADMIN}"
 FEE_TOKEN="${ENVELOPE_FEE_TOKEN:-$NODL}"
+
+if [ "$NETWORK" = "testnet" ]; then
+  require_testnet_chain "$RPC_URL"
+  require_testnet_code "fee token" "$FEE_TOKEN" "$RPC_URL"
+fi
 
 DEPLOYER_ADDRESS=$(cast wallet address "$DEPLOYER_PRIVATE_KEY")
 BALANCE=$(cast balance "$DEPLOYER_ADDRESS" --rpc-url "$RPC_URL" --ether)

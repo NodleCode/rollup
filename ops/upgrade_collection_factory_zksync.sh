@@ -47,6 +47,8 @@ set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=ops/zksync_testnet.sh
+source "$SCRIPT_DIR/zksync_testnet.sh"
 
 NETWORK="${1:-testnet}"
 ACTION="${2:-}"
@@ -55,8 +57,8 @@ BROADCAST="${3:-}"
 case "$NETWORK" in
   testnet)
     ENV_FILE=".env-test"
-    EXPLORER_URL="https://sepolia.explorer.zksync.io"
-    VERIFIER_URL="https://explorer.sepolia.era.zksync.dev/contract_verification"
+    EXPLORER_URL="$ERA_TESTNET_EXPLORER"
+    VERIFIER_URL="$ERA_TESTNET_VERIFIER"
     ;;
   mainnet)
     ENV_FILE=".env-prod"
@@ -94,8 +96,8 @@ if [ "$NETWORK" = "mainnet" ]; then
   RPC_URL="${L2_RPC:-https://mainnet.era.zksync.io}"
   CHAIN_ID="324"
 else
-  RPC_URL="${L2_RPC:-https://rpc.ankr.com/zksync_era_sepolia}"
-  CHAIN_ID="300"
+  RPC_URL="${L2_RPC:-$ERA_TESTNET_RPC}"
+  CHAIN_ID="$ERA_TESTNET_CHAIN_ID"
 fi
 
 # Colors
@@ -169,6 +171,11 @@ preflight_checks() {
   export ACTION
 
   log_info "Factory proxy: $PROXY"
+
+  if [ "$NETWORK" = "testnet" ]; then
+    require_testnet_chain "$RPC_URL"
+    require_testnet_code "factory proxy" "$PROXY" "$RPC_URL"
+  fi
 
   # Mainnet guardrail.
   if [ "$NETWORK" = "mainnet" ] && [ "$BROADCAST" = "--broadcast" ]; then
@@ -472,7 +479,7 @@ verify_source_code() {
   # plugin does (see design-and-implementation.md §7.3). Don't submit a
   # request that is known to fail; point at the working path instead.
   if [ "$TARGET_CONTRACT" = "CollectionFactory" ]; then
-    local hh_network="zkSyncSepoliaTestnet"
+    local hh_network="zkSyncEraTestnet"
     if [ "$NETWORK" = "mainnet" ]; then hh_network="zkSyncMainnet"; fi
     log_warning "Standard-JSON verification cannot handle CollectionFactory (factoryDependencies not conveyed)."
     log_info "Verify via the Hardhat plugin (same zksolc pin as foundry, see hardhat.config.ts):"

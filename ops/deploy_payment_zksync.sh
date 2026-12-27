@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys a general-purpose Payment instance (the payouts contract) on zkSync (Sepolia or mainnet)
+# Deploys a general-purpose Payment instance (the payouts contract) on zkSync (testnet or mainnet)
 # with forge --zksync. zksolc cannot compile the L1-only SwarmRegistryL1Upgradeable (EXTCODECOPY), so
 # the L1-only files are moved aside for the compile and restored on exit, exactly as
 # ops/deploy_collection_factory_zksync.sh and ops/upgrade_collection_factory_zksync.sh do.
@@ -17,6 +17,8 @@
 # python3 ops/verify_zksync_contracts.py --broadcast <that file>.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=ops/zksync_testnet.sh
+source ops/zksync_testnet.sh
 
 NETWORK="${1:-}"; BROADCAST="${2:-}"
 case "$BROADCAST" in
@@ -24,7 +26,7 @@ case "$BROADCAST" in
   *) echo "usage: $0 <testnet|mainnet> [--broadcast]  (second argument must be exactly --broadcast or omitted)"; exit 1 ;;
 esac
 case "$NETWORK" in
-  testnet) RPC_URL="${L2_RPC:-https://sepolia.era.zksync.dev}" ;;
+  testnet) RPC_URL="${L2_RPC:-$ERA_TESTNET_RPC}" ;;
   mainnet) RPC_URL="${L2_RPC:-https://mainnet.era.zksync.io}" ;;
   *) echo "usage: $0 <testnet|mainnet> [--broadcast]"; exit 1 ;;
 esac
@@ -34,7 +36,7 @@ if [[ "$NETWORK" == "mainnet" && "$BROADCAST" == "--broadcast" && "${CONFIRM_MAI
   echo "mainnet broadcast requires CONFIRM_MAINNET=YES"; exit 1
 fi
 case "$NETWORK" in
-  testnet) EXPECTED_CHAIN_ID=300 ;;
+  testnet) EXPECTED_CHAIN_ID="$ERA_TESTNET_CHAIN_ID" ;;
   mainnet) EXPECTED_CHAIN_ID=324 ;;
 esac
 ACTUAL_CHAIN_ID="$(cast chain-id --rpc-url "$RPC_URL")"
