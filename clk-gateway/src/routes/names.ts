@@ -16,7 +16,10 @@ import {
   isParsableError,
   validateSignature,
 } from "../helpers";
-import { CLICK_RESOLVER_INTERFACE } from "../interfaces";
+import {
+  CLICK_RESOLVER_INTERFACE,
+  NAME_SERVICE_INTERFACE,
+} from "../interfaces";
 import reservedHashes from "../reservedHashes";
 import {
   buildNameServiceRegisterCall,
@@ -464,7 +467,7 @@ router.post(
       return true;
     })
     .withMessage("Invalid domain or tld"),
-  async (req, res) => {
+  asyncHandler(async (req, res) => {
     try {
       const result = validationResult(req);
       if (!result.isEmpty()) {
@@ -510,11 +513,19 @@ router.post(
           });
           return;
         }
+
+        const nameServiceError = NAME_SERVICE_INTERFACE.parseError(error.data);
+        if (nameServiceError?.name === "ERC721NonexistentToken") {
+          throw new HttpError("Name not found", 404);
+        }
+        if (nameServiceError?.name === "NameExpired") {
+          throw new HttpError("Name expired", 410);
+        }
       }
 
       throw error;
     }
-  },
+  }),
 );
 
 // POST /name/validate-handle
