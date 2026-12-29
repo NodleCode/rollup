@@ -1,4 +1,5 @@
-import { keccak256, toBigInt, toUtf8Bytes } from "ethers";
+import { getAddress, keccak256, toBigInt, toUtf8Bytes } from "ethers";
+import { isParsableError } from "./helpers";
 import { NAME_SERVICE_INTERFACE } from "./interfaces";
 import { nameServiceContracts } from "./setup";
 import { HttpError } from "./types";
@@ -44,5 +45,35 @@ export async function assertNameAvailable(
   const now = BigInt(Math.floor(Date.now() / 1000));
   if (expiresAt > now) {
     throw nameAlreadyRegisteredError();
+  }
+}
+
+/**
+ * The registrar may write to any name on-chain, so the gateway has to check
+ * that the signer owns the name.
+ */
+export async function assertNameOwner(
+  name: string,
+  subdomain: keyof typeof nameServiceContracts,
+  signer: string,
+) {
+  const contract = nameServiceContracts[subdomain];
+  if (!contract) {
+    throw new HttpError("Invalid domain or tld", 400);
+  }
+
+  let owner: string;
+  try {
+    owner = await contract.resolve(name);
+  } catch (error) {
+    // `resolve` reverts when the name is unregistered or expired. Failures
+    // without revert data (RPC errors) are not an answer about ownership.
+    if (isParsableError(error)) {
+      throw new HttpError("Name is not registered or has expired", 404);
+    }
+    throw error;
+  }
+  if (getAddress(owner) !== getAddress(signer)) {
+    throw new HttpError("Signer does not own this name", 403);
   }
 }

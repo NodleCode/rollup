@@ -28,6 +28,7 @@ import {
   indexerUrl,
   l1Provider,
   l2Wallet,
+  nameServiceContracts,
   nodleNameServiceContract,
   nodleNSDomain,
   parentTLD,
@@ -37,9 +38,15 @@ import {
 import { sendPaymasterNameServiceWrite } from "../sendNameServiceWrite";
 import {
   assertNameAvailable,
+  assertNameOwner,
   isNameAlreadyExistsError,
   nameAlreadyRegisteredError,
 } from "../nameAvailability";
+import {
+  consumeTextRecordNonce,
+  createTextRecordMessage,
+  verifyTextRecordSignature,
+} from "../textRecordAuthorization";
 import { HttpError } from "../types";
 
 const router = Router();
@@ -247,39 +254,15 @@ router.post(
     const [name, sub] = data.name.split(".");
     const owner = getAddress(data.owner);
 
-    const typedData = buildTypedData(
-      {
-        name: data.name,
-        key: data.key,
-        value: data.value,
-      },
-      {
-        TextRecord: [
-          {
-            name: "name",
-            type: "string",
-          },
-          {
-            name: "key",
-            type: "string",
-          },
-          {
-            name: "value",
-            type: "string",
-          },
-        ],
-      },
+    const record = { name: data.name, key: data.key, value: data.value };
+
+    await assertNameOwner(name, sub, owner);
+    const nonce = await verifyTextRecordSignature(
+      record,
+      data.signature,
+      owner,
     );
-
-    const isValidSignature = validateSignature({
-      typedData,
-      signature: data.signature,
-      expectedSigner: owner,
-    });
-
-    if (!isValidSignature) {
-      throw new HttpError("Invalid signature", 403);
-    }
+    await consumeTextRecordNonce(record, nonce);
 
     let response;
     if (paymasterAddress) {
@@ -304,7 +287,7 @@ router.post(
 
       response = await l2Wallet.sendTransaction(zyfiResponse.txData);
     } else {
-      response = await clickNameServiceContract.setTextRecord(
+      response = await nameServiceContracts[sub].setTextRecord(
         name,
         data.key,
         data.value,
@@ -385,29 +368,11 @@ router.post(
     }
     const data = matchedData(req);
 
-    const typedData = buildTypedData(
-      {
-        name: data.name,
-        key: data.key,
-        value: data.value,
-      },
-      {
-        TextRecord: [
-          {
-            name: "name",
-            type: "string",
-          },
-          {
-            name: "key",
-            type: "string",
-          },
-          {
-            name: "value",
-            type: "string",
-          },
-        ],
-      },
-    );
+    const typedData = await createTextRecordMessage({
+      name: data.name,
+      key: data.key,
+      value: data.value,
+    });
     res.status(200).send(typedData);
   }),
 );
