@@ -5,6 +5,9 @@ const NOW = 1_800_000_000_000;
 const nonces = new Map<string, number>();
 const sendPaymasterNameServiceWrite = jest.fn();
 const resolve = jest.fn();
+const clickContract = { resolve: jest.fn(), setTextRecord: jest.fn() };
+const nodleContract = { resolve, setTextRecord: jest.fn() };
+let paymasterAddress: string | null;
 
 // Serializes transactions, as Firestore does for conflicting ones.
 let transactionQueue: Promise<unknown> = Promise.resolve();
@@ -37,8 +40,13 @@ jest.mock("../setup", () => ({
   clickNSDomain: "clk",
   nodleNSDomain: "nodl",
   parentTLD: "eth",
-  nameServiceContracts: { clk: { resolve }, nodl: { resolve } },
-  paymasterAddress: "0xb253528104D8C23eE14647410deDf70A9092bfFE",
+  clickNameServiceContract: clickContract,
+  nodleNameServiceContract: nodleContract,
+  nameServiceContracts: { clk: clickContract, nodl: nodleContract },
+  get paymasterAddress() {
+    return paymasterAddress;
+  },
+  zyfiSponsoredUrl: null,
   buildNameServiceSetTextRecordCall: (...args: string[]) => ({
     to: "0x9741565272C7B29574c88ed2eBDF15BFE9C04612",
     data: args.join(":"),
@@ -85,6 +93,7 @@ describe("text record authorization", () => {
   beforeEach(() => {
     now = jest.spyOn(Date, "now").mockReturnValue(NOW);
     nonces.clear();
+    paymasterAddress = "0xb253528104D8C23eE14647410deDf70A9092bfFE";
     resolve.mockReset().mockResolvedValue(owner.address);
     sendPaymasterNameServiceWrite.mockReset().mockResolvedValue({
       wait: async () => ({ status: 1, hash: "0xabc123" }),
@@ -187,6 +196,23 @@ describe("text record authorization", () => {
       403,
     );
     await write(pending).expect(200);
+  });
+
+  test("a direct write goes to the registry that authorized it", async () => {
+    paymasterAddress = null;
+    clickContract.resolve.mockResolvedValue(Wallet.createRandom().address);
+    nodleContract.setTextRecord.mockResolvedValue({
+      wait: async () => ({ status: 1, hash: "0xabc123" }),
+    });
+
+    await write(await sign()).expect(200);
+
+    expect(nodleContract.setTextRecord).toHaveBeenCalledWith(
+      "jordan",
+      record.key,
+      record.value,
+    );
+    expect(clickContract.setTextRecord).not.toHaveBeenCalled();
   });
 
   test("reports an unregistered name as 404 and an RPC failure as 500", async () => {

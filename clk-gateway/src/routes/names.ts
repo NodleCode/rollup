@@ -28,6 +28,7 @@ import {
   indexerUrl,
   l1Provider,
   l2Wallet,
+  nameServiceContracts,
   nodleNameServiceContract,
   nodleNSDomain,
   parentTLD,
@@ -286,7 +287,7 @@ router.post(
 
       response = await l2Wallet.sendTransaction(zyfiResponse.txData);
     } else {
-      response = await clickNameServiceContract.setTextRecord(
+      response = await nameServiceContracts[sub].setTextRecord(
         name,
         data.key,
         data.value,
