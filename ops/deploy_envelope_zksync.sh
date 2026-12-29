@@ -133,7 +133,10 @@ FEE_TOKEN="${ENVELOPE_FEE_TOKEN:-$NODL}"
 
 if [ "$NETWORK" = "testnet" ]; then
   require_testnet_chain "$RPC_URL"
-  require_testnet_code "fee token" "$FEE_TOKEN" "$RPC_URL"
+  # The zero address is valid: it deploys EnvelopeLinks with fees disabled.
+  if [ "$FEE_TOKEN" != "0x0000000000000000000000000000000000000000" ]; then
+    require_testnet_code "fee token" "$FEE_TOKEN" "$RPC_URL"
+  fi
 fi
 
 DEPLOYER_ADDRESS=$(cast wallet address "$DEPLOYER_PRIVATE_KEY")
