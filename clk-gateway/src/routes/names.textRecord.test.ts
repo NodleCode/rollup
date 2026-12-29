@@ -1,9 +1,10 @@
 import request from "supertest";
-import { Wallet } from "ethers";
+import { verifyTypedData, Wallet } from "ethers";
 
 const NOW = 1_800_000_000_000;
 const nonces = new Map<string, number>();
 const sendPaymasterNameServiceWrite = jest.fn();
+const resolve = jest.fn();
 
 // Serializes transactions, as Firestore does for conflicting ones.
 let transactionQueue: Promise<unknown> = Promise.resolve();
@@ -36,6 +37,7 @@ jest.mock("../setup", () => ({
   clickNSDomain: "clk",
   nodleNSDomain: "nodl",
   parentTLD: "eth",
+  nameServiceContracts: { clk: { resolve }, nodl: { resolve } },
   paymasterAddress: "0xb253528104D8C23eE14647410deDf70A9092bfFE",
   buildNameServiceSetTextRecordCall: (...args: string[]) => ({
     to: "0x9741565272C7B29574c88ed2eBDF15BFE9C04612",
@@ -59,19 +61,19 @@ app.use((err: any, req: any, res: any, next: any) => {
 const owner = Wallet.createRandom();
 const record = { name: "jordan.nodl.eth", key: "avatar", value: "first" };
 
-async function sign(body = record) {
+async function sign(body = record, signer: { signTypedData: any } = owner) {
   const { body: message } = await request(app)
     .post("/name/set-text-record/message")
     .send(body)
     .expect(200);
   const { EIP712Domain, ...types } = message.types;
-  return owner.signTypedData(message.domain, types, message.message);
+  return signer.signTypedData(message.domain, types, message.message);
 }
 
-const write = (signature: string, body = record) =>
+const write = (signature: string, body = record, signer = owner.address) =>
   request(app)
     .post("/name/set-text-record")
-    .send({ ...body, owner: owner.address, signature });
+    .send({ ...body, owner: signer, signature });
 
 describe("text record authorization", () => {
   let now: jest.SpyInstance;
@@ -83,6 +85,7 @@ describe("text record authorization", () => {
   beforeEach(() => {
     now = jest.spyOn(Date, "now").mockReturnValue(NOW);
     nonces.clear();
+    resolve.mockReset().mockResolvedValue(owner.address);
     sendPaymasterNameServiceWrite.mockReset().mockResolvedValue({
       wait: async () => ({ status: 1, hash: "0xabc123" }),
     });
@@ -142,5 +145,59 @@ describe("text record authorization", () => {
     const lateInWindow = await sign();
     now.mockReturnValue(NOW + 599_000);
     await write(lateInWindow).expect(200);
+  });
+
+  test("rejects a valid signature from a wallet that does not own the name", async () => {
+    const stranger = Wallet.createRandom();
+
+    await write(await sign(record, stranger), record, stranger.address).expect(
+      403,
+    );
+
+    expect(sendPaymasterNameServiceWrite).not.toHaveBeenCalled();
+    expect(nonces.size).toBe(0);
+  });
+
+  test("rejects a used signature replayed with the owner it recovers to", async () => {
+    const signature = await sign();
+    await write(signature).expect(200);
+
+    const { body: next } = await request(app)
+      .post("/name/set-text-record/message")
+      .send(record)
+      .expect(200);
+    const { EIP712Domain, ...types } = next.types;
+    const recovered = verifyTypedData(
+      next.domain,
+      types,
+      next.message,
+      signature,
+    );
+    expect(recovered).not.toBe(owner.address);
+
+    await write(signature, record, recovered).expect(403);
+    expect(sendPaymasterNameServiceWrite).toHaveBeenCalledTimes(1);
+  });
+
+  test("another wallet cannot invalidate the owner's pending signature", async () => {
+    const stranger = Wallet.createRandom();
+    const pending = await sign();
+
+    await write(await sign(record, stranger), record, stranger.address).expect(
+      403,
+    );
+    await write(pending).expect(200);
+  });
+
+  test("reports an unregistered name as 404 and an RPC failure as 500", async () => {
+    const signature = await sign();
+
+    resolve.mockRejectedValue({ data: "0x7e273289" });
+    await write(signature).expect(404);
+    resolve.mockRejectedValue(new Error("timeout"));
+    await write(signature).expect(500);
+
+    expect(sendPaymasterNameServiceWrite).not.toHaveBeenCalled();
+    expect(nonces.size).toBe(0);
   });
 });

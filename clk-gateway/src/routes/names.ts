@@ -37,6 +37,7 @@ import {
 import { sendPaymasterNameServiceWrite } from "../sendNameServiceWrite";
 import {
   assertNameAvailable,
+  assertNameOwner,
   isNameAlreadyExistsError,
   nameAlreadyRegisteredError,
 } from "../nameAvailability";
@@ -254,6 +255,7 @@ router.post(
 
     const record = { name: data.name, key: data.key, value: data.value };
 
+    await assertNameOwner(name, sub, owner);
     const nonce = await verifyTextRecordSignature(
       record,
       data.signature,

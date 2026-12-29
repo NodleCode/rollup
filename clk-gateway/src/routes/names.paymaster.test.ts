@@ -10,6 +10,7 @@ jest.mock("../sendNameServiceWrite", () => ({
 }));
 
 const expires = jest.fn();
+const resolve = jest.fn();
 
 jest.mock("../textRecordAuthorization", () => ({
   consumeTextRecordNonce: jest.fn(),
@@ -25,8 +26,8 @@ jest.mock("../setup", () => ({
   clickNameServiceContract: { expires },
   nodleNameServiceContract: { expires },
   nameServiceContracts: {
-    clk: { expires },
-    nodl: { expires },
+    clk: { expires, resolve },
+    nodl: { expires, resolve },
   },
   l1Provider: {},
   l2Wallet: { sendTransaction },
@@ -108,6 +109,7 @@ describe("paymaster writes", () => {
     wait.mockReset();
     expires.mockReset();
     expires.mockResolvedValue(0n);
+    resolve.mockResolvedValue("0x0000000000000000000000000000000000000001");
     wait.mockResolvedValue({ status: 1, hash: "0xabc123" });
     sendPaymasterNameServiceWrite.mockResolvedValue({ wait });
   });
