@@ -72,7 +72,7 @@ MAINNET_VERIFIER = (
     "https://zksync2-mainnet-explorer.zksync.io/contract_verification"
 )
 TESTNET_VERIFIER = (
-    "https://explorer.sepolia.era.zksync.dev/contract_verification"
+    "https://explorer-api.zksync-era-testnet.zksync.dev/contract_verification"
 )
 
 # Map from Solidity script contract name → source path used in verification.

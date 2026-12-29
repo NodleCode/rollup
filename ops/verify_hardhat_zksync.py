@@ -31,7 +31,7 @@ USAGE:
   python3 ops/verify_hardhat_zksync.py ... --zksolc-version v1.5.15 --solc-version 0.8.26
 
   # Specify verifier URL (defaults to mainnet):
-  python3 ops/verify_hardhat_zksync.py ... --verifier-url https://explorer.sepolia.era.zksync.dev/contract_verification
+  python3 ops/verify_hardhat_zksync.py ... --verifier-url https://explorer-api.zksync-era-testnet.zksync.dev/contract_verification
 
 REQUIREMENTS:
   - Python 3.8+
@@ -52,7 +52,7 @@ from pathlib import Path
 
 # Default verifier URLs
 MAINNET_VERIFIER = "https://zksync2-mainnet-explorer.zksync.io/contract_verification"
-TESTNET_VERIFIER = "https://explorer.sepolia.era.zksync.dev/contract_verification"
+TESTNET_VERIFIER = "https://explorer-api.zksync-era-testnet.zksync.dev/contract_verification"
 
 
 def find_build_info(project_root: str) -> str:

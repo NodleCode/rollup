@@ -66,6 +66,8 @@ set -e  # Exit on any error
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=ops/zksync_testnet.sh
+source "$SCRIPT_DIR/zksync_testnet.sh"
 
 # Parse arguments
 NETWORK="${1:-testnet}"
@@ -75,17 +77,15 @@ BROADCAST="${2:-}"
 case "$NETWORK" in
   testnet)
     ENV_FILE=".env-test"
-    HARDHAT_NETWORK="zkSyncSepoliaTestnet"
-    EXPLORER_URL="https://sepolia.explorer.zksync.io"
-    VERIFIER_URL="https://explorer.sepolia.era.zksync.dev/contract_verification"
-    FORGE_CHAIN="zksync-testnet"
+    HARDHAT_NETWORK="zkSyncEraTestnet"
+    EXPLORER_URL="$ERA_TESTNET_EXPLORER"
+    VERIFIER_URL="$ERA_TESTNET_VERIFIER"
     ;;
   mainnet)
     ENV_FILE=".env-prod"
     HARDHAT_NETWORK="zkSyncMainnet"
     EXPLORER_URL="https://explorer.zksync.io"
     VERIFIER_URL="https://zksync2-mainnet-explorer.zksync.io/contract_verification"
-    FORGE_CHAIN="zksync"
     ;;
   *)
     echo "Error: Unknown network '$NETWORK'. Use 'testnet' or 'mainnet'."
@@ -192,6 +192,11 @@ preflight_checks() {
   export BOND_QUOTA="${BOND_QUOTA:-100000000000000000000000}"  # 100000 NODL default
   export BOND_PERIOD="${BOND_PERIOD:-86400}"  # 1 day default
   export FLEET_OPERATOR_BOND_ALLOWANCE="${FLEET_OPERATOR_BOND_ALLOWANCE:-$BOND_QUOTA}"
+
+  if [ "$NETWORK" = "testnet" ]; then
+    require_testnet_chain "${L2_RPC:-$ERA_TESTNET_RPC}"
+    require_testnet_code BOND_TOKEN "$BOND_TOKEN" "${L2_RPC:-$ERA_TESTNET_RPC}"
+  fi
 
   log_success "Pre-flight checks passed"
 }
@@ -321,8 +326,8 @@ deploy_contracts() {
     RPC_URL="${L2_RPC:-https://mainnet.era.zksync.io}"
     CHAIN_ID="324"
   else
-    RPC_URL="${L2_RPC:-https://rpc.ankr.com/zksync_era_sepolia}"
-    CHAIN_ID="300"
+    RPC_URL="${L2_RPC:-$ERA_TESTNET_RPC}"
+    CHAIN_ID="$ERA_TESTNET_CHAIN_ID"
   fi
   
   FORGE_ARGS=(
@@ -410,7 +415,7 @@ verify_deployment() {
   if [ "$NETWORK" = "mainnet" ]; then
     RPC_URL="${L2_RPC:-https://mainnet.era.zksync.io}"
   else
-    RPC_URL="${L2_RPC:-https://rpc.ankr.com/zksync_era_sepolia}"
+    RPC_URL="${L2_RPC:-$ERA_TESTNET_RPC}"
   fi
   
   # Test ServiceProvider
@@ -473,7 +478,7 @@ verify_source_code() {
   if [ "$NETWORK" = "mainnet" ]; then
     CHAIN_ID="324"
   else
-    CHAIN_ID="300"
+    CHAIN_ID="$ERA_TESTNET_CHAIN_ID"
   fi
 
   BROADCAST_JSON="broadcast/DeploySwarmUpgradeableZkSync.s.sol/${CHAIN_ID}/run-latest.json"

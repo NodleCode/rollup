@@ -179,7 +179,7 @@ Two deploy paths exist; **Hardhat is preferred** because it source-verifies the 
 `ops/deploy_collection_factory_zksync.sh <testnet|mainnet> [--broadcast]` — `--zksync` compile (with L1-file move/restore), `factoryDependencies` gate, ABI-permanence gate, asserting post-deploy checks, mainnet confirmation, and a post-broadcast `createCollection721` smoke test. Source verification via `ops/verify_zksync_contracts.py`.
 
 ### 7.2 Hardhat path (preferred for verification)
-`yarn hardhat deploy-zksync --script DeployCollectionFactory.ts --network zkSyncSepoliaTestnet` — deploys all four (721 impl → 1155 impl → factory logic → factory `ERC1967Proxy`) and verifies via `hre.run("verify:verify")`.
+`yarn hardhat deploy-zksync --script DeployCollectionFactory.ts --network zkSyncEraTestnet` — deploys all four (721 impl → 1155 impl → factory logic → factory `ERC1967Proxy`) and verifies via `hre.run("verify:verify")`.
 
 **Run a clean build first** (`yarn hardhat clean && yarn hardhat compile`) so the deploy and the verify step use the *same* fresh bytecode — stale artifacts otherwise cause a self-mismatch at verification time.
 

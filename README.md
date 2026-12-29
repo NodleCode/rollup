@@ -60,6 +60,9 @@ $ forge fmt
 
 ## Deployment
 
+> [!NOTE]
+> Testnet means ZKsync Era Testnet, chain 312. It replaced the shut-down Sepolia testnet (chain 300) and is a fresh chain, so contracts deployed on chain 300 do not exist there. NODL on chain 312 is `0x2c1B65dA72d5Cf19b41dE6eDcCFB7DD83d1B529E`. On mainnet that same address is the old L2 bridge, so never reuse it there.
+
 Please see scripts in `./scripts` and refer to the [forge documentation](https://book.getfoundry.sh/reference/forge/forge-script) for additional arguments. You will need to specify additional arguments when deploying to mainnet or verifying the contracts on Etherscan such as `--rpc-url` and `--broadcast`.
 
 ### Deploying Click contracts
@@ -94,13 +97,13 @@ Please define the following environment variables:
 - `N_NAME`: name of the NFT contract deployed.
 - `N_SYMBOL`: symbol of the NFT contract deployed.
 
-Here is a full example for a Sepolia deployment: `N_NAME=ExampleContentSign N_SYMBOL=ECS forge script script/DeployContentSignEnterprise.s.sol --zksync --rpc-url https://sepolia.era.zksync.dev --zk-optimizer -i 1 --broadcast`.
+Here is a full example for a testnet deployment: `N_NAME=ExampleContentSign N_SYMBOL=ECS forge script script/DeployContentSignEnterprise.s.sol --zksync --rpc-url https://rpc.zksync-era-testnet.zksync.dev --zk-optimizer --interactives 1 --broadcast`.
 
 Once deployed, the script will output the contract address, and the account you deployed with will be set as the administrator of this contract with the possibility to grant other users minting access. You may onboard a new user with `cast` via the following command template:
 
 ```shell
-export ETH_RPC_URL=https://sepolia.era.zksync.dev     # use the appropriate RPC here
-export NFT=0x195e4E251c41e8Ae9E9E961366C73e2CFbfB115A # use your own contract address here
+export ETH_RPC_URL=https://rpc.zksync-era-testnet.zksync.dev     # use the appropriate RPC here
+export NFT=0xYourContract...   # from the deploy output
 export ROLE=`cast call $NFT "WHITELISTED_ROLE()(bytes32)"`
 
 # Of course, replace 0x68e3981280792A19cC03B5A770B82a6497f0A464 with the address of
@@ -113,13 +116,13 @@ cast send -i $NFT "grantRole(bytes32,address)" $ROLE 0x68e3981280792A19cC03B5A77
 In the following example `N_VOTER1_ADDR` is the public address of the bridge oracle whose role is going to be a voter for funds coming from
 the parachain side. Similarly `N_VOTER2_ADDR` and `N_VOTER3_ADDR` are addresses of the other two voter oracles.
 The closer oracle does not need special permissions and thus need not to be mentioned.
-NOTE: `i` flag in the command will make the tool prompt you for the private key of the deployer. So remember to have that handy but you don't need to define it in your environment.
+NOTE: the `--interactives 1` flag in the command will make the tool prompt you for the private key of the deployer. So remember to have that handy but you don't need to define it in your environment.
 
 ```shell
 N_VOTER1_ADDR="0x18AB6B4310d89e9cc5521D33D5f24Fb6bc6a215E" \
 N_VOTER2_ADDR="0x571C969688991C6A35420C62d44666c47eB3F752" \
 N_VOTER3_ADDR="0x0cBCE4Ab8ADe1398bA10Fca2A19B5Aa332312Fb1" \
-forge script script/DeployNodlMigration.sol --zksync --rpc-url https://sepolia.era.zksync.dev --zk-optimizer -i 1 --broadcast
+forge script script/DeployNodlMigration.sol --zksync --rpc-url https://rpc.zksync-era-testnet.zksync.dev --zk-optimizer --interactives 1 --broadcast
 ```
 
 Afterwards the user you onboarded should be able to mint NFTs as usual via the `safeMint(ownerAddress, metadataUri)` function.
@@ -139,7 +142,7 @@ You will need to set the following environment variables:
 You can then run the script `script/DeployMigrationNFT.s.sol` very similarly to the below:
 
 ```shell
-N_MIGRATION=0x1427d38B967435a3F8f476Cda0bc4F51fe66AF4D \
+N_MIGRATION=0xYourNODLMigration... \
 N_MAX_HOLDERS=10000 \
 N_LEVELS=3 \
 N_LEVELS_0=100 \
@@ -148,7 +151,7 @@ N_LEVELS_2=300 \
 N_LEVELS_URI_0=example.com \
 N_LEVELS_URI_1=example.com \
 N_LEVELS_URI_2=example.com \
-forge script script/DeployMigrationNFT.s.sol --zksync --rpc-url https://sepolia.era.zksync.dev --zk-optimizer -i 1 --broadcast
+forge script script/DeployMigrationNFT.s.sol --zksync --rpc-url https://rpc.zksync-era-testnet.zksync.dev --zk-optimizer --interactives 1 --broadcast
 ```
 
 ## Deploying Staking contract
@@ -169,14 +172,14 @@ Allow users with at least 50,000 NODL (Dolphin level) to participate in a stakin
 
 ```shell
 DEPLOYER_PRIVATE_KEY=0x... \
-GOV_ADDR=0x2D1941280530027B6bA80Af0e7bD8c2135783368 \
-STAKE_TOKEN=0xb4B74C2BfeA877672B938E408Bae8894918fE41C \
+GOV_ADDR=0xYourGovernance... \
+STAKE_TOKEN=0x2c1B65dA72d5Cf19b41dE6eDcCFB7DD83d1B529E \
 MIN_STAKE=50000 \
 MAX_TOTAL_STAKE=5000000 \
 DURATION=3600 \
 REWARD_RATE=12 \
 REQUIRED_HOLDING_TOKEN=50000 \
-npx hardhat deploy-zksync --script deploy_staking.dp.ts --network zkSyncSepoliaTestnet
+npx hardhat deploy-zksync --script deploy_staking.dp.ts --network zkSyncEraTestnet
 ```
 - DEPLOYER_PRIVATE_KEY: Private key of the deploying account.
 - GOV_ADDR: Address of the governance contract (receives admin, rewards-manager, and emergency-manager roles).
@@ -210,7 +213,7 @@ export N_FUNDRAISING_ADMIN=0x...
 export N_FUNDRAISING_TOKENS=0xUSDC...,0xNODL...
 
 forge script script/DeployFundraiserFactory.s.sol \
-    --rpc-url https://sepolia.era.zksync.dev --broadcast --zksync
+    --rpc-url https://rpc.zksync-era-testnet.zksync.dev --broadcast --zksync
 ```
 
 Only the factory needs verifying; each fundraise is a full contract created from bytecode already published by the factory.
@@ -239,7 +242,7 @@ Individual fundraises are created by the factory, so they never appear in a broa
 Fees ship switched off. The capability exists — the rate is snapshotted into each fundraise at creation, so raising it later cannot reach anything already in flight — but turning it on is a product decision:
 
 ```shell
-export ETH_RPC_URL=https://sepolia.era.zksync.dev
+export ETH_RPC_URL=https://rpc.zksync-era-testnet.zksync.dev
 export FACTORY=0x...   # from the deploy output
 
 # 250 = 2.5%
@@ -268,9 +271,9 @@ forge script script/CheckBridge.s.sol --zksync --rpc-url https://mainnet.era.zks
 Given a user and contract address, you can whitelist new users on contracts derived from `EnterpriseContentSign` with the `ContentSignWhitelist` script. Note that this assumes your own key has been granted admin permissions on this same contract. Here is a simple example for a testnet contract:
 
 ```shell
-N_CONTENTSIGN=0x195e4E251c41e8Ae9E9E961366C73e2CFbfB115A \
+N_CONTENTSIGN=0xYourContract... \
 N_WHITELIST=0x732e40223f57d7a1dbf340f5c0cc5b363b60428b \
-forge script script/ContentSignWhitelist.s.sol -i 1 --zksync --rpc-url https://sepolia.era.zksync.dev --broadcast
+forge script script/ContentSignWhitelist.s.sol --interactives 1 --zksync --rpc-url https://rpc.zksync-era-testnet.zksync.dev --broadcast
 ```
 
 ## Claiming vested grants manually
@@ -348,11 +351,11 @@ Use all these artifacts on the contract verification page on Etherscan for your 
 # Approve
 
 ```shell
-npx zksync-cli contract write --chain "zksync-sepolia" --contract "0xb4B74C2BfeA877672B938E408Bae8894918fE41C" --method "approve(address spender, uint256 amount)" --args "0x2D1941280530027B6bA80Af0e7bD8c2135783368" "1000000000000000000"
+npx zksync-cli contract write --chain "zksync-era-testnet" --contract "0x2c1B65dA72d5Cf19b41dE6eDcCFB7DD83d1B529E" --method "approve(address spender, uint256 amount)" --args "0xYourStaking..." "1000000000000000000"
 ```
 
 # Stake
 
 ```shell
-npx zksync-cli contract write --chain "zksync-sepolia" --contract "0xb974a544128Bc7fAB3447D48cd6ad377D6F62EcF" --method "stake(uint256 amount)" --args "1000000000000000000"
+npx zksync-cli contract write --chain "zksync-era-testnet" --contract "0xYourStaking..." --method "stake(uint256 amount)" --args "1000000000000000000"
 ```

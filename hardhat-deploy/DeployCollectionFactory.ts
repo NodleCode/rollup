@@ -30,7 +30,7 @@ import * as dotenv from "dotenv";
  * Usage:
  *   yarn hardhat deploy-zksync \
  *     --script DeployCollectionFactory.ts \
- *     --network zkSyncSepoliaTestnet
+ *     --network zkSyncEraTestnet
  */
 module.exports = async function (hre: HardhatRuntimeEnvironment) {
   const ZERO = "0x0000000000000000000000000000000000000000";

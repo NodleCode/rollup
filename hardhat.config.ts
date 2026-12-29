@@ -30,14 +30,14 @@ subtask(TASK_COMPILE_SOLIDITY_GET_SOURCE_PATHS).setAction(
 );
 
 const config: HardhatUserConfig = {
-  defaultNetwork: "zkSyncSepoliaTestnet",
+  defaultNetwork: "zkSyncEraTestnet",
   networks: {
-    zkSyncSepoliaTestnet: {
-      url: "https://sepolia.era.zksync.dev",
+    zkSyncEraTestnet: {
+      url: "https://rpc.zksync-era-testnet.zksync.dev",
       ethNetwork: "sepolia",
       zksync: true,
       verifyURL:
-        "https://explorer.sepolia.era.zksync.dev/contract_verification",
+        "https://explorer-api.zksync-era-testnet.zksync.dev/contract_verification",
     },
     zkSyncMainnet: {
       url: "https://mainnet.era.zksync.io",

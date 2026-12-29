@@ -59,6 +59,8 @@ set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=ops/zksync_testnet.sh
+source "$SCRIPT_DIR/zksync_testnet.sh"
 
 NETWORK="${1:-testnet}"
 BROADCAST="${2:-}"
@@ -66,10 +68,10 @@ BROADCAST="${2:-}"
 case "$NETWORK" in
   testnet)
     ENV_FILE=".env-test"
-    EXPLORER_URL="https://sepolia.explorer.zksync.io"
-    VERIFIER_URL="https://explorer.sepolia.era.zksync.dev/contract_verification"
-    CHAIN_ID="300"
-    DEFAULT_RPC="https://sepolia.era.zksync.dev"
+    EXPLORER_URL="$ERA_TESTNET_EXPLORER"
+    VERIFIER_URL="$ERA_TESTNET_VERIFIER"
+    CHAIN_ID="$ERA_TESTNET_CHAIN_ID"
+    DEFAULT_RPC="$ERA_TESTNET_RPC"
     ;;
   mainnet)
     ENV_FILE=".env-prod"
@@ -127,6 +129,9 @@ preflight_checks() {
   fi
 
   RPC_URL="${L2_RPC:-$DEFAULT_RPC}"
+  if [ "$NETWORK" = "testnet" ]; then
+    require_testnet_chain "$RPC_URL"
+  fi
 
   # An admin that is an EOA is legal but almost never intended in production:
   # DEFAULT_ADMIN_ROLE controls the token allow-list and fee parameters.
