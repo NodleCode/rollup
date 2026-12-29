@@ -10,7 +10,7 @@ if [ $# -ne 2 ]; then
     exit 1
 fi
 
-source .env
+source "${ENV_FILE:-.env}"
 
 # Check required environment variables
 required_vars=("L1_RPC" "L1_BRIDGE" "L2_RPC")
@@ -40,7 +40,7 @@ PY
 }
 
 echo "🔍 Monitoring failed transaction: $L2_TX_HASH"
-echo "⏳ Polling every 30 seconds until L1 batch commitment..."
+echo "⏳ Polling every 30 seconds until the L1 batch is executed (the failure proof only verifies against executed batches)..."
 echo
 
 while true; do
@@ -56,15 +56,14 @@ while true; do
             \"id\": 1
         }")
     
-    # Extract commit hash
-    COMMIT_HASH=$(echo "$RESPONSE" | jq -r '.result.ethCommitTxHash // empty')
+    EXECUTE_HASH=$(echo "$RESPONSE" | jq -r '.result.ethExecuteTxHash // empty')
     
-    if [ -n "$COMMIT_HASH" ] && [ "$COMMIT_HASH" != "null" ]; then
-        echo "✅ Transaction committed to L1!"
-        echo "📜 L1 Commit Transaction: $COMMIT_HASH"
+    if [ -n "$EXECUTE_HASH" ] && [ "$EXECUTE_HASH" != "null" ]; then
+        echo "✅ Batch executed on L1!"
+        echo "📜 L1 Execute Transaction: $EXECUTE_HASH"
         break
     else
-        echo "⏳ Transaction not yet committed to L1. Waiting..."
+        echo "⏳ Batch not yet executed on L1. Waiting..."
         echo "Sleeping 30 seconds..."
         echo "----------------------------------------"
         sleep 30
@@ -197,8 +196,8 @@ MERKLE_PROOF_ARG=$(echo "$MERKLE_PROOF_JSON" | jq -r '[.[]] | "[" + (join(",")) 
 echo
 echo "🎬 Executing claimFailedDeposit via cast..."
 
-# Choose auth mode: use private key if provided, else interactive
-AUTH_ARGS=(-i)
+# Choose auth mode: use private key if provided, else $SIGNER (e.g. "--account <name>"), else interactive
+read -r -a AUTH_ARGS <<< "${SIGNER:--i}"
 if [ -n "${DEPLOYER_PRIVATE_KEY:-}" ]; then
     AUTH_ARGS=(--private-key "$DEPLOYER_PRIVATE_KEY")
 fi
@@ -244,4 +243,5 @@ else
     echo "  $L1_SENDER $L2_TX_HASH $L2_BATCH_DEC [TRY_DIFFERENT_INDEX] $L2_TXNUM_DEC \\"
     echo "  '[DIFFERENT_PROOF]' \\"
     echo "  --rpc-url '$L1_RPC' -i"
+    exit 1
 fi

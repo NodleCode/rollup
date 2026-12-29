@@ -19,6 +19,8 @@ import {
 import { CLICK_RESOLVER_INTERFACE } from "../interfaces";
 import reservedHashes from "../reservedHashes";
 import {
+  buildNameServiceRegisterCall,
+  buildNameServiceSetTextRecordCall,
   buildZyfiRegisterRequest,
   buildZyfiSetTextRecordRequest,
   clickNameServiceContract,
@@ -26,11 +28,25 @@ import {
   indexerUrl,
   l1Provider,
   l2Wallet,
+  nameServiceContracts,
   nodleNameServiceContract,
   nodleNSDomain,
   parentTLD,
+  paymasterAddress,
   zyfiSponsoredUrl,
 } from "../setup";
+import { sendPaymasterNameServiceWrite } from "../sendNameServiceWrite";
+import {
+  assertNameAvailable,
+  assertNameOwner,
+  isNameAlreadyExistsError,
+  nameAlreadyRegisteredError,
+} from "../nameAvailability";
+import {
+  consumeTextRecordNonce,
+  createTextRecordMessage,
+  verifyTextRecordSignature,
+} from "../textRecordAuthorization";
 import { HttpError } from "../types";
 
 const router = Router();
@@ -123,23 +139,36 @@ router.post(
       throw new HttpError("Invalid signature", 403);
     }
 
-    let response;
-    if (zyfiSponsoredUrl) {
-      const zyfiRequest = buildZyfiRegisterRequest(owner, name, sub);
-      const zyfiResponse = await fetchZyfiSponsored(zyfiRequest, "register");
+    await assertNameAvailable(name, sub);
 
-      // await admin.auth().revokeRefreshTokens(decodedToken.uid);
+    let receipt;
+    try {
+      let response;
+      if (paymasterAddress) {
+        const call = buildNameServiceRegisterCall(owner, name, sub);
+        response = await sendPaymasterNameServiceWrite(call.to, call.data);
+      } else if (zyfiSponsoredUrl) {
+        const zyfiRequest = buildZyfiRegisterRequest(owner, name, sub);
+        const zyfiResponse = await fetchZyfiSponsored(zyfiRequest, "register");
 
-      response = await l2Wallet.sendTransaction(zyfiResponse.txData);
-    } else {
-      // await admin.auth().revokeRefreshTokens(decodedToken.uid);
+        // await admin.auth().revokeRefreshTokens(decodedToken.uid);
 
-      response = await clickNameServiceContract.register(owner, sub);
-    }
+        response = await l2Wallet.sendTransaction(zyfiResponse.txData);
+      } else {
+        // await admin.auth().revokeRefreshTokens(decodedToken.uid);
 
-    const receipt = await response.wait();
-    if (receipt.status !== 1) {
-      throw new Error("Transaction failed");
+        response = await clickNameServiceContract.register(owner, sub);
+      }
+
+      receipt = await response.wait();
+      if (receipt.status !== 1) {
+        throw new Error("Transaction failed");
+      }
+    } catch (error) {
+      if (isNameAlreadyExistsError(error)) {
+        throw nameAlreadyRegisteredError();
+      }
+      throw error;
     }
 
     /* await admin
@@ -225,42 +254,26 @@ router.post(
     const [name, sub] = data.name.split(".");
     const owner = getAddress(data.owner);
 
-    const typedData = buildTypedData(
-      {
-        name: data.name,
-        key: data.key,
-        value: data.value,
-      },
-      {
-        TextRecord: [
-          {
-            name: "name",
-            type: "string",
-          },
-          {
-            name: "key",
-            type: "string",
-          },
-          {
-            name: "value",
-            type: "string",
-          },
-        ],
-      },
+    const record = { name: data.name, key: data.key, value: data.value };
+
+    await assertNameOwner(name, sub, owner);
+    const nonce = await verifyTextRecordSignature(
+      record,
+      data.signature,
+      owner,
     );
-
-    const isValidSignature = validateSignature({
-      typedData,
-      signature: data.signature,
-      expectedSigner: owner,
-    });
-
-    if (!isValidSignature) {
-      throw new HttpError("Invalid signature", 403);
-    }
+    await consumeTextRecordNonce(record, nonce);
 
     let response;
-    if (zyfiSponsoredUrl) {
+    if (paymasterAddress) {
+      const call = buildNameServiceSetTextRecordCall(
+        name,
+        sub,
+        data.key,
+        data.value,
+      );
+      response = await sendPaymasterNameServiceWrite(call.to, call.data);
+    } else if (zyfiSponsoredUrl) {
       const zyfiRequest = buildZyfiSetTextRecordRequest(
         name,
         sub,
@@ -274,7 +287,7 @@ router.post(
 
       response = await l2Wallet.sendTransaction(zyfiResponse.txData);
     } else {
-      response = await clickNameServiceContract.setTextRecord(
+      response = await nameServiceContracts[sub].setTextRecord(
         name,
         data.key,
         data.value,
@@ -355,29 +368,11 @@ router.post(
     }
     const data = matchedData(req);
 
-    const typedData = buildTypedData(
-      {
-        name: data.name,
-        key: data.key,
-        value: data.value,
-      },
-      {
-        TextRecord: [
-          {
-            name: "name",
-            type: "string",
-          },
-          {
-            name: "key",
-            type: "string",
-          },
-          {
-            name: "value",
-            type: "string",
-          },
-        ],
-      },
-    );
+    const typedData = await createTextRecordMessage({
+      name: data.name,
+      key: data.key,
+      value: data.value,
+    });
     res.status(200).send(typedData);
   }),
 );

@@ -20,7 +20,7 @@ if [ ${#@} -lt 1 ]; then
   exit 1
 fi
 
-source .env
+source "${ENV_FILE:-.env}"
 
 # Check required environment variables
 required_vars=("L1_RPC" "L1_BRIDGE" "L2_RPC")
@@ -177,7 +177,7 @@ if [ "$PROOF_LEN" -gt 0 ] && [ -n "${L2_MSG_INDEX_DEC:-}" ] && [ "${L2_MSG_INDEX
   cast send "$L1_BRIDGE" "finalizeWithdrawal(uint256,uint256,uint16,bytes,bytes32[])" \
     "${L2_BATCH_DEC:-0}" "${L2_MSG_INDEX_DEC:-0}" "${L2_TXNUM_DEC:-0}" \
     "$MESSAGE" "$MERKLE_PROOF_ARG" \
-    --rpc-url "$L1_RPC" -i
+    --rpc-url "$L1_RPC" ${SIGNER:--i}
 else
   echo "[!] Missing proof or message index; skipping cast execution." >&2
 fi
