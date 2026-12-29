@@ -11,6 +11,12 @@ jest.mock("../sendNameServiceWrite", () => ({
 
 const expires = jest.fn();
 
+jest.mock("../textRecordAuthorization", () => ({
+  consumeTextRecordNonce: jest.fn(),
+  createTextRecordMessage: jest.fn(),
+  verifyTextRecordSignature: jest.fn(),
+}));
+
 jest.mock("../setup", () => ({
   indexerUrl: "https://indexer.nodleprotocol.io",
   clickNSDomain: "clk",
