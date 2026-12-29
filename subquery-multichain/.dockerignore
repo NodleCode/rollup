@@ -1,0 +1,5 @@
+# The PostgreSQL build needs only these inputs.
+**
+!docker/
+!docker/pg-Dockerfile
+!docker/load-extensions.sh

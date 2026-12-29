@@ -1,5 +1,6 @@
 import {
   Contract,
+  getAddress,
   JsonRpcProvider as L1Provider,
   Wallet as EthersWallet,
 } from "ethers";
@@ -11,6 +12,10 @@ import {
   NAME_SERVICE_INTERFACE,
   ZKSYNC_DIAMOND_INTERFACE,
 } from "./interfaces";
+import {
+  encodeRegisterCall,
+  encodeSetTextRecordCall,
+} from "./nameServiceWrite";
 import { ZyfiSponsoredRequest } from "./types";
 
 import dotenv from "dotenv";
@@ -63,6 +68,11 @@ const nodleNSDomain = process.env.NODLE_NS_DOMAIN!;
 const parentTLD = process.env.PARENT_TLD!;
 const zyfiSponsoredUrl = process.env.ZYFI_BASE_URL
   ? new URL(process.env.ZYFI_SPONSORED!, process.env.ZYFI_BASE_URL)
+  : null;
+
+// Read once at process start. When unset, writes keep the current ZyFi path.
+const paymasterAddress = process.env.PAYMASTER_ADDR
+  ? getAddress(process.env.PAYMASTER_ADDR)
   : null;
 
 // --- Signed-gateway UniversalResolver config ---
@@ -129,15 +139,29 @@ const nameServiceContracts = {
   [nodleNSDomain]: nodleNameServiceContract,
 };
 
+const buildNameServiceRegisterCall = (
+  owner: string,
+  name: string,
+  subdomain: keyof typeof nameServiceAddresses,
+) => encodeRegisterCall(nameServiceAddresses[subdomain], owner, name);
+
+const buildNameServiceSetTextRecordCall = (
+  name: string,
+  subdomain: keyof typeof nameServiceAddresses,
+  key: string,
+  value: string,
+) => encodeSetTextRecordCall(nameServiceAddresses[subdomain], name, key, value);
+
 const buildZyfiRegisterRequest = (
   owner: string,
   name: string,
   subdomain: keyof typeof nameServiceAddresses,
 ) => {
-  const encodedRegister = NAME_SERVICE_INTERFACE.encodeFunctionData(
-    "register",
-    [owner, name],
-  );
+  const encodedRegister = buildNameServiceRegisterCall(
+    owner,
+    name,
+    subdomain,
+  ).data;
 
   const zyfiRequest: ZyfiSponsoredRequest = {
     ...zyfiRequestTemplate,
@@ -157,10 +181,12 @@ const buildZyfiSetTextRecordRequest = (
   key: string,
   value: string,
 ) => {
-  const encodedSetTextRecord = NAME_SERVICE_INTERFACE.encodeFunctionData(
-    "setTextRecord",
-    [name, key, value],
-  );
+  const encodedSetTextRecord = buildNameServiceSetTextRecordCall(
+    name,
+    subdomain,
+    key,
+    value,
+  ).data;
 
   const zyfiRequest: ZyfiSponsoredRequest = {
     ...zyfiRequestTemplate,
@@ -176,6 +202,8 @@ const buildZyfiSetTextRecordRequest = (
 
 export {
   batchQueryOffset,
+  buildNameServiceRegisterCall,
+  buildNameServiceSetTextRecordCall,
   buildZyfiRegisterRequest,
   buildZyfiSetTextRecordRequest,
   clickNameServiceAddress,
@@ -195,6 +223,7 @@ export {
   nodleNameServiceContract,
   nodleNSDomain,
   parentTLD,
+  paymasterAddress,
   port,
   resolutionSignatureTtlSeconds,
   resolverContract,
