@@ -303,6 +303,17 @@ describe("text record authorization", () => {
       await write(await sign()).expect(200);
     });
 
+    test("a request that still sees the previous day does not reset it", async () => {
+      now.mockReturnValue(NOW + 86_400_000);
+      await useQuota(DAILY_SPONSORED_WRITES_PER_OWNER - 1);
+
+      now.mockReturnValue(NOW);
+      await write(await sign()).expect(200);
+
+      now.mockReturnValue(NOW + 86_400_000);
+      await write(await sign()).expect(429);
+    });
+
     test("rejected requests do not use it", async () => {
       const stranger = Wallet.createRandom();
       await write(await sign(record, stranger), record, owner.address).expect(

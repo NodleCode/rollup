@@ -17,9 +17,13 @@ export async function reserveSponsoredWrite(
   owner: string,
 ): Promise<void> {
   const ref = admin.firestore().collection(QUOTA_COLLECTION).doc(owner);
-  const day = new Date(Date.now()).toISOString().slice(0, 10);
+  const today = new Date(Date.now()).toISOString().slice(0, 10);
   const snapshot = await transaction.get(ref);
-  const used = snapshot.get("day") === day ? snapshot.get("count") : 0;
+  // The stored day can be later than `today` if the read waited past midnight
+  // or another instance's clock is ahead. Going back would reset the count.
+  const storedDay: string = snapshot.get("day") ?? "";
+  const day = storedDay > today ? storedDay : today;
+  const used = storedDay === day ? snapshot.get("count") : 0;
   if (used >= DAILY_SPONSORED_WRITES_PER_OWNER) {
     throw new HttpError(
       "Daily limit of sponsored writes reached, try again tomorrow",
