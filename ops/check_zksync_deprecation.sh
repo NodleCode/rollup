@@ -49,17 +49,21 @@ esac
 ZERO=0x0000000000000000000000000000000000000000
 ONE=0x0000000000000000000000000000000000000001
 
+STATUS=0
+
 # A contract failure always reads "execution reverted". Anything else (timeout, rate limit, fee below
 # the base fee) is the RPC's doing.
 is_revert() { grep -qi "execution reverted" <<< "$1"; }
 
-# Read a value every check depends on: a revert exits 1, an RPC failure exits 3.
+# Read a value the next check depends on: a revert exits 1, an RPC failure exits 3, or 1 if an earlier
+# check already failed.
 read_call() {
     local out
     if out=$(cast "$@" --rpc-url "$RPC" 2>&1); then echo "$out" | awk 'NR == 1 {print $1}'; return; fi
     echo "$out" | head -1 >&2
     if is_revert "$out"; then echo "REVERTED: cast $1 $2 ${3:-}" >&2; exit 1; fi
     echo "INCONCLUSIVE (RPC error) - retry with another L1_RPC" >&2
+    [ "$STATUS" -eq 1 ] && exit 1
     exit 3
 }
 
@@ -74,8 +78,6 @@ fi
 
 PACKED=$(read_call call "$DIAMOND" "getProtocolVersion()(uint256)")
 echo "Protocol: v$((PACKED >> 32)).$((PACKED & 0xFFFFFFFF))"
-
-STATUS=0
 
 # The Bridgehub path the new L1Bridge deposits through must work on both networks.
 # Price it at twice the current gas price: the RPC rejects a call priced below the base fee, which can
