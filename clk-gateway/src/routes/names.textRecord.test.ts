@@ -295,12 +295,16 @@ describe("text record authorization", () => {
       ]);
     });
 
-    test("resets the next day", async () => {
+    test("resets at midnight UTC, when a rejected signature can be used", async () => {
+      const midnight = Date.UTC(2027, 0, 16);
+      now.mockReturnValue(midnight - 60_000);
       await useQuota(DAILY_SPONSORED_WRITES_PER_OWNER);
-      await write(await sign()).expect(429);
+      const signature = await sign();
+      await write(signature).expect(429);
 
-      now.mockReturnValue(NOW + 86_400_000);
-      await write(await sign()).expect(200);
+      now.mockReturnValue(midnight);
+      await write(signature).expect(200);
+      await write(signature).expect(403);
     });
 
     test("a request that still sees the previous day does not reset it", async () => {
