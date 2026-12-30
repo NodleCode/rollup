@@ -4,12 +4,13 @@
 #
 # Reports the Era protocol version, whether the deprecated
 # Mailbox.requestL2Transaction entrypoint still accepts calls, and whether the
-# Bridgehub path the new L1Bridge uses works. Exits non-zero the moment
-# enforcement (or a broken Bridgehub path) is detected, so it can run on a
-# cron/CI schedule:
+# Bridgehub path the new L1Bridge uses works. Suitable for a cron/CI schedule:
 #
 #   ./ops/check_zksync_deprecation.sh mainnet
 #   ./ops/check_zksync_deprecation.sh testnet   # ZKsync Era Testnet, chain 312 (alias: sepolia)
+#
+# Exit status: 0 healthy, 1 enforcement or a broken Bridgehub path, 2 usage,
+# 3 inconclusive (the RPC failed, which says nothing about the contracts).
 #
 # Optional: override the L1 RPC with L1_RPC.
 #
@@ -48,35 +49,59 @@ esac
 ZERO=0x0000000000000000000000000000000000000000
 ONE=0x0000000000000000000000000000000000000001
 
+STATUS=0
+
+# A contract failure always reads "execution reverted". Anything else (timeout, rate limit, fee below
+# the base fee) is the RPC's doing.
+is_revert() { grep -qi "execution reverted" <<< "$1"; }
+
+# Read a value the next check depends on: a revert exits 1, an RPC failure exits 3, or 1 if an earlier
+# check already failed.
+read_call() {
+    local out
+    if out=$(cast "$@" --rpc-url "$RPC" 2>&1); then echo "$out" | awk 'NR == 1 {print $1}'; return; fi
+    echo "$out" | head -1 >&2
+    if is_revert "$out"; then echo "REVERTED: cast $1 $2 ${3:-}" >&2; exit 1; fi
+    echo "INCONCLUSIVE (RPC error) - retry with another L1_RPC" >&2
+    [ "$STATUS" -eq 1 ] && exit 1
+    exit 3
+}
+
 echo "Network:  $NETWORK (chain $CHAIN_ID)"
 echo "Diamond:  $DIAMOND"
 
-ROUTED=$(cast call "$BRIDGEHUB" "getZKChain(uint256)(address)" "$CHAIN_ID" --rpc-url "$RPC")
+ROUTED=$(read_call call "$BRIDGEHUB" "getZKChain(uint256)(address)" "$CHAIN_ID")
 if [ "$(echo "$ROUTED" | tr 'A-F' 'a-f')" != "$(echo "$DIAMOND" | tr 'A-F' 'a-f')" ]; then
     echo "Bridgehub routes chain $CHAIN_ID to $ROUTED, not $DIAMOND - addresses are stale, fix this script" >&2
     exit 1
 fi
 
-PACKED=$(cast call "$DIAMOND" "getProtocolVersion()(uint256)" --rpc-url "$RPC" | awk '{print $1}')
+PACKED=$(read_call call "$DIAMOND" "getProtocolVersion()(uint256)")
 echo "Protocol: v$((PACKED >> 32)).$((PACKED & 0xFFFFFFFF))"
 
-STATUS=0
-
 # The Bridgehub path the new L1Bridge deposits through must work on both networks.
-GAS_PRICE=$(cast gas-price --rpc-url "$RPC")
-BH_COST=$(cast call "$BRIDGEHUB" "l2TransactionBaseCost(uint256,uint256,uint256,uint256)(uint256)" \
-    "$CHAIN_ID" "$GAS_PRICE" 750000 800 --rpc-url "$RPC" | awk '{print $1}')
-if cast call "$BRIDGEHUB" \
+# Price it at twice the current gas price: the RPC rejects a call priced below the base fee, which can
+# rise between the two requests.
+GAS_PRICE=$(read_call gas-price)
+GAS_PRICE=$((GAS_PRICE * 2))
+BH_COST=$(read_call call "$BRIDGEHUB" "l2TransactionBaseCost(uint256,uint256,uint256,uint256)(uint256)" \
+    "$CHAIN_ID" "$GAS_PRICE" 750000 800)
+if OUT=$(cast call "$BRIDGEHUB" \
     "requestL2TransactionDirect((uint256,uint256,address,uint256,bytes,uint256,uint256,bytes[],address))(bytes32)" \
     "($CHAIN_ID,$BH_COST,$ONE,0,0x,750000,800,[],$ONE)" \
-    --value "$BH_COST" --gas-price "$GAS_PRICE" --from "$ZERO" --rpc-url "$RPC" > /dev/null 2>&1; then
+    --value "$BH_COST" --gas-price "$GAS_PRICE" --from "$ZERO" --rpc-url "$RPC" 2>&1); then
     echo "Bridgehub requestL2TransactionDirect: WORKS"
+elif ! is_revert "$OUT"; then
+    echo "Bridgehub requestL2TransactionDirect: INCONCLUSIVE (RPC error) - retry with another L1_RPC" >&2
+    echo "$OUT" | head -1 >&2
+    STATUS=3
 else
     echo "Bridgehub requestL2TransactionDirect: REVERTED - the new bridge's deposit path is broken on $NETWORK!"
+    echo "$OUT" | tail -1
     STATUS=1
 fi
 
-FACET=$(cast call "$DIAMOND" "facetAddress(bytes4)(address)" "$LEGACY_SELECTOR" --rpc-url "$RPC")
+FACET=$(read_call call "$DIAMOND" "facetAddress(bytes4)(address)" "$LEGACY_SELECTOR")
 if [ "$FACET" = "$ZERO" ]; then
     echo "Legacy requestL2Transaction: REMOVED from the diamond - deprecation enforced on $NETWORK!"
     echo "Verify manually, then follow ops/bridgehub-migration-cutover.md"
@@ -86,8 +111,8 @@ fi
 # Simulate the deprecated deposit entrypoint with a minimal request. The zero
 # address is used as the caller because eth_call requires the sender to hold
 # the attached value, and address(0) always does.
-BASE_COST=$(cast call "$DIAMOND" "l2TransactionBaseCost(uint256,uint256,uint256)(uint256)" \
-    30000000000 750000 800 --rpc-url "$RPC" | awk '{print $1}')
+BASE_COST=$(read_call call "$DIAMOND" "l2TransactionBaseCost(uint256,uint256,uint256)(uint256)" \
+    30000000000 750000 800)
 
 if OUT=$(cast call "$DIAMOND" \
     "requestL2Transaction(address,uint256,bytes,uint256,uint256,bytes[],address)(bytes32)" \
@@ -100,9 +125,11 @@ if OUT=$(cast call "$DIAMOND" \
     echo "Legacy requestL2Transaction: still ACCEPTED - deprecation not yet enforced"
 elif [ "$NETWORK" = "testnet" ] && echo "$OUT" | grep -q "$ONLY_ERA_SUPPORTED"; then
     echo "Legacy requestL2Transaction: reverts OnlyEraSupported() - expected on chain 312, not enforcement"
-elif echo "$OUT" | grep -qi "error sending request\|timed out\|429\|connection"; then
-    echo "Legacy requestL2Transaction: INCONCLUSIVE (transport error) - retry with another L1_RPC" >&2
-    exit 3
+elif ! is_revert "$OUT"; then
+    echo "Legacy requestL2Transaction: INCONCLUSIVE (RPC error) - retry with another L1_RPC" >&2
+    echo "$OUT" | head -1 >&2
+    # A broken Bridgehub path found above still wins.
+    [ "$STATUS" -eq 1 ] || STATUS=3
 else
     echo "Legacy requestL2Transaction: REVERTED - deprecation may now be enforced on $NETWORK!"
     echo "$OUT" | tail -1

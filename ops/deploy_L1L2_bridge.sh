@@ -13,6 +13,7 @@
 set -euo pipefail
 
 ENV_FILE="${ENV_FILE:-.env}"
+ZERO_ADDRESS=0x0000000000000000000000000000000000000000
 
 # L1-only sources that do not compile for zkSync (EXTCODECOPY via solady SSTORE2).
 ZK_SKIP=(--skip src/swarms/SwarmRegistryL1Upgradeable.sol --skip test)
@@ -153,7 +154,7 @@ main() {
     if [ "${REDEPLOY:-0}" = "1" ]; then
         # Without LEGACY_BRIDGE the new instance will happily re-finalize every withdrawal the old
         # one already paid out. Refuse rather than warn.
-        if [ -z "${LEGACY_BRIDGE:-}" ]; then
+        if [ -z "${LEGACY_BRIDGE:-}" ] || [ "$LEGACY_BRIDGE" = "$ZERO_ADDRESS" ]; then
             print_error "REDEPLOY=1 requires LEGACY_BRIDGE (the current live L1 bridge address)."
             print_error "Deploying without it disables the withdrawal replay guard."
             exit 1
@@ -163,6 +164,7 @@ main() {
         if [ -n "${L1_BRIDGE:-}" ] || [ -n "${L2_BRIDGE:-}" ]; then
             print_error "REDEPLOY=1 but L1_BRIDGE/L2_BRIDGE are set - the deploy steps would be skipped."
             print_error "Clear both in $ENV_FILE (keep LEGACY_BRIDGE pointing at the old L1 bridge)."
+            print_error "To resume a partly failed cutover, keep the new addresses and rerun without REDEPLOY=1."
             exit 1
         fi
     fi
@@ -350,7 +352,7 @@ main() {
 
     CONSTRUCTOR_ARGS=$(cast abi-encode "constructor(address,address,address,uint256,address,address,address)" \
         "$L1_BRIDGE_OWNER" "$L1_MAILBOX" "$BRIDGEHUB" "$L2_CHAIN_ID" "$L1_NODL_ADDR" "$L2_BRIDGE_ADDR" \
-        "${LEGACY_BRIDGE:-0x0000000000000000000000000000000000000000}")
+        "${LEGACY_BRIDGE:-$ZERO_ADDRESS}")
     verify_l1_contract "$L1_BRIDGE_ADDR" "src/bridge/L1Bridge.sol" "L1Bridge" "--constructor-args $CONSTRUCTOR_ARGS"
     
     # =================================================================
@@ -361,9 +363,17 @@ main() {
     print_info "L2 Bridge: $L2_BRIDGE_ADDR"
     print_info "L1 Bridge: $L1_BRIDGE_ADDR"
 
-    # initialize() is onlyOwner and one-shot. When L2_BRIDGE_OWNER is a Safe (mainnet) the
+    # initialize() is one-shot, so a resumed run may find it done.
+    CURRENT_L1=$(cast call "$L2_BRIDGE_ADDR" "l1Bridge()(address)" --rpc-url "$L2_RPC")
+    if [ "$CURRENT_L1" = "$(cast to-check-sum-address "$L1_BRIDGE_ADDR")" ]; then
+        print_success "L2 Bridge already initialized to $CURRENT_L1"
+    elif [ "$CURRENT_L1" != "$ZERO_ADDRESS" ]; then
+        print_error "L2 bridge $L2_BRIDGE_ADDR is already initialized to $CURRENT_L1, not $L1_BRIDGE_ADDR."
+        print_error "It cannot be repointed: these two bridges are not a pair."
+        exit 1
+    # initialize() is also onlyOwner. When L2_BRIDGE_OWNER is a Safe (mainnet) the
     # deployer key cannot make this call - emit the calldata for the Safe instead of reverting.
-    if [ "$(cast code "$L2_BRIDGE_OWNER" --rpc-url "$L2_RPC")" != "0x" ]; then
+    elif [ "$(cast code "$L2_BRIDGE_OWNER" --rpc-url "$L2_RPC")" != "0x" ]; then
         print_warning "L2_BRIDGE_OWNER $L2_BRIDGE_OWNER is a contract (Safe) - cannot initialize from the deployer key."
         print_info "Execute this from the Safe, to $L2_BRIDGE_ADDR:"
         cast calldata "initialize(address)" "$L1_BRIDGE_ADDR"

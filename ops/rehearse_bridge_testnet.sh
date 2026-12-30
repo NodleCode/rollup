@@ -11,6 +11,7 @@
 #   fund-l2 <eth>            bridge ETH from Sepolia to the deployer on chain 312
 #   deploy                   first-ever pair (stand-in for today's live bridge), recorded as *_A
 #   cutover-deploy           REDEPLOY=1 pair with LEGACY_BRIDGE=L1_BRIDGE_A, recorded as *_B
+#                            (rerun it to resume a partly failed deployment)
 #   grant <A|B>              MINTER_ROLE on both tokens for that pair (deployer holds admin on testnet)
 #   deposit <A|B> <nodl>     approve + deposit through the Bridgehub, prints the L2 tx hash
 #   withdraw <A|B> <nodl>    approve + withdraw on L2, prints the L2 tx hash
@@ -85,14 +86,26 @@ fund-l2)
     ;;
 deploy)
     load; [ -z "${L1_BRIDGE_A:-}" ] || die "pair A already deployed: $L1_BRIDGE_A"
+    # Explicit zero: forge also auto-loads .env, whose LEGACY_BRIDGE may be the mainnet bridge.
+    put LEGACY_BRIDGE 0x0000000000000000000000000000000000000000
     ENV_FILE="$ENV_FILE" ./ops/deploy_L1L2_bridge.sh
     load; put L1_BRIDGE_A "$L1_BRIDGE"; put L2_BRIDGE_A "$L2_BRIDGE"
     echo "✅ pair A: L1 $L1_BRIDGE / L2 $L2_BRIDGE"
     ;;
 cutover-deploy)
     load; [ -n "${L1_BRIDGE_A:-}" ] || die "deploy pair A first"; [ -z "${L1_BRIDGE_B:-}" ] || die "pair B already deployed"
-    put LEGACY_BRIDGE "$L1_BRIDGE_A"; put L1_BRIDGE ""; put L2_BRIDGE ""
-    REDEPLOY=1 ENV_FILE="$ENV_FILE" ./ops/deploy_L1L2_bridge.sh
+    # LEGACY_BRIDGE is written last, so once it names A, L1_BRIDGE/L2_BRIDGE can only be B's: keep them.
+    if [ "${LEGACY_BRIDGE:-}" != "$L1_BRIDGE_A" ]; then
+        put L1_BRIDGE ""; put L2_BRIDGE ""; put LEGACY_BRIDGE "$L1_BRIDGE_A"
+        load
+    fi
+    if [ -n "${L1_BRIDGE:-}${L2_BRIDGE:-}" ]; then
+        echo "Resuming pair B: L1 ${L1_BRIDGE:-(not deployed)} / L2 ${L2_BRIDGE:-(not deployed)}"
+        REDEPLOY=0
+    else
+        REDEPLOY=1
+    fi
+    REDEPLOY="$REDEPLOY" ENV_FILE="$ENV_FILE" ./ops/deploy_L1L2_bridge.sh
     load; put L1_BRIDGE_B "$L1_BRIDGE"; put L2_BRIDGE_B "$L2_BRIDGE"
     echo "✅ pair B: L1 $L1_BRIDGE / L2 $L2_BRIDGE (LEGACY_BRIDGE=$L1_BRIDGE_A)"
     ;;
