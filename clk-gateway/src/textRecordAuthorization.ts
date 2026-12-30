@@ -1,6 +1,7 @@
 import { keccak256, toUtf8Bytes } from "ethers";
 import admin from "firebase-admin";
 import { buildTypedData, validateSignature } from "./helpers";
+import { reserveSponsoredWrite } from "./sponsoredWriteQuota";
 import { HttpError } from "./types";
 
 type TextRecord = { name: string; key: string; value: string };
@@ -81,10 +82,12 @@ export async function verifyTextRecordSignature(
 /**
  * Must complete before the write is sponsored. The transaction lets only one
  * of several concurrent requests, on any gateway instance, use a signature.
+ * A write over the owner's quota leaves the signature unused.
  */
 export async function consumeTextRecordNonce(
   record: TextRecord,
   nonce: number,
+  owner: string,
 ): Promise<void> {
   const ref = nonceRef(record);
   await admin.firestore().runTransaction(async (transaction) => {
@@ -92,6 +95,7 @@ export async function consumeTextRecordNonce(
     if ((snapshot.get("nonce") ?? 0) !== nonce) {
       throw new HttpError("Signature already used", 409);
     }
+    await reserveSponsoredWrite(transaction, owner);
     transaction.set(ref, { nonce: nonce + 1 });
   });
 }

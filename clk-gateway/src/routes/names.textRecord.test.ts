@@ -2,16 +2,22 @@ import request from "supertest";
 import { verifyTypedData, Wallet } from "ethers";
 
 const NOW = 1_800_000_000_000;
-const nonces = new Map<string, number>();
+const docs = new Map<string, Record<string, unknown>>();
 const sendPaymasterNameServiceWrite = jest.fn();
 const resolve = jest.fn();
 const clickContract = { resolve: jest.fn(), setTextRecord: jest.fn() };
-const nodleContract = { resolve, setTextRecord: jest.fn() };
+const nodleContract = {
+  resolve,
+  setTextRecord: jest.fn(),
+  expires: async () => 0n,
+};
 let paymasterAddress: string | null;
 
 // Serializes transactions, as Firestore does for conflicting ones.
 let transactionQueue: Promise<unknown> = Promise.resolve();
-const snapshot = (id: string) => ({ get: () => nonces.get(id) });
+const snapshot = (id: string) => ({
+  get: (field: string) => docs.get(id)?.[field],
+});
 const firestore = {
   collection: () => ({
     doc: (id: string) => ({ id, get: async () => snapshot(id) }),
@@ -20,8 +26,8 @@ const firestore = {
     const result = transactionQueue.then(() =>
       run({
         get: async (ref: { id: string }) => snapshot(ref.id),
-        set: (ref: { id: string }, data: { nonce: number }) =>
-          nonces.set(ref.id, data.nonce),
+        set: (ref: { id: string }, data: Record<string, unknown>) =>
+          docs.set(ref.id, data),
       }),
     );
     transactionQueue = result.catch(() => {});
@@ -47,6 +53,10 @@ jest.mock("../setup", () => ({
     return paymasterAddress;
   },
   zyfiSponsoredUrl: null,
+  buildNameServiceRegisterCall: (...args: string[]) => ({
+    to: "0x9741565272C7B29574c88ed2eBDF15BFE9C04612",
+    data: args.join(":"),
+  }),
   buildNameServiceSetTextRecordCall: (...args: string[]) => ({
     to: "0x9741565272C7B29574c88ed2eBDF15BFE9C04612",
     data: args.join(":"),
@@ -55,6 +65,7 @@ jest.mock("../setup", () => ({
 
 import express from "express";
 import { HttpError } from "../types";
+import { DAILY_SPONSORED_WRITES_PER_OWNER } from "../sponsoredWriteQuota";
 import namesRouter from "./names";
 
 const app = express();
@@ -92,7 +103,7 @@ describe("text record authorization", () => {
 
   beforeEach(() => {
     now = jest.spyOn(Date, "now").mockReturnValue(NOW);
-    nonces.clear();
+    docs.clear();
     paymasterAddress = "0xb253528104D8C23eE14647410deDf70A9092bfFE";
     resolve.mockReset().mockResolvedValue(owner.address);
     sendPaymasterNameServiceWrite.mockReset().mockResolvedValue({
@@ -164,7 +175,7 @@ describe("text record authorization", () => {
     );
 
     expect(sendPaymasterNameServiceWrite).not.toHaveBeenCalled();
-    expect(nonces.size).toBe(0);
+    expect(docs.size).toBe(0);
   });
 
   test("rejects a used signature replayed with the owner it recovers to", async () => {
@@ -224,6 +235,96 @@ describe("text record authorization", () => {
     await write(signature).expect(500);
 
     expect(sendPaymasterNameServiceWrite).not.toHaveBeenCalled();
-    expect(nonces.size).toBe(0);
+    expect(docs.size).toBe(0);
+  });
+
+  describe("daily quota", () => {
+    const register = async (signer: {
+      address: string;
+      signTypedData: any;
+    }) => {
+      const name = "taylor.nodl.eth";
+      const { body: message } = await request(app)
+        .post("/name/register/message")
+        .send({ name })
+        .expect(200);
+      const { EIP712Domain, ...types } = message.types;
+      const signature = await signer.signTypedData(
+        message.domain,
+        types,
+        message.message,
+      );
+      return request(app)
+        .post("/name/register")
+        .send({ name, owner: signer.address, signature });
+    };
+
+    const useQuota = async (writes: number) => {
+      for (let i = 0; i < writes; i++) {
+        await write(await sign()).expect(200);
+      }
+    };
+
+    test("registrations and text records share it", async () => {
+      expect((await register(owner)).status).toBe(200);
+      await useQuota(DAILY_SPONSORED_WRITES_PER_OWNER - 1);
+
+      await write(await sign()).expect(429);
+      expect((await register(owner)).status).toBe(429);
+      expect(sendPaymasterNameServiceWrite).toHaveBeenCalledTimes(
+        DAILY_SPONSORED_WRITES_PER_OWNER,
+      );
+
+      expect((await register(Wallet.createRandom())).status).toBe(200);
+    });
+
+    test("concurrent writes cannot exceed it", async () => {
+      await useQuota(DAILY_SPONSORED_WRITES_PER_OWNER - 1);
+      const records = ["avatar", "com.x", "email"].map((key) => ({
+        ...record,
+        key,
+      }));
+      const signatures = await Promise.all(records.map((r) => sign(r)));
+
+      const responses = await Promise.all(
+        records.map((r, i) => write(signatures[i], r)),
+      );
+
+      expect(responses.map(({ status }) => status).sort()).toEqual([
+        200, 429, 429,
+      ]);
+    });
+
+    test("resets at midnight UTC, when a rejected signature can be used", async () => {
+      const midnight = Date.UTC(2027, 0, 16);
+      now.mockReturnValue(midnight - 60_000);
+      await useQuota(DAILY_SPONSORED_WRITES_PER_OWNER);
+      const signature = await sign();
+      await write(signature).expect(429);
+
+      now.mockReturnValue(midnight);
+      await write(signature).expect(200);
+      await write(signature).expect(403);
+    });
+
+    test("a request that still sees the previous day does not reset it", async () => {
+      now.mockReturnValue(NOW + 86_400_000);
+      await useQuota(DAILY_SPONSORED_WRITES_PER_OWNER - 1);
+
+      now.mockReturnValue(NOW);
+      await write(await sign()).expect(200);
+
+      now.mockReturnValue(NOW + 86_400_000);
+      await write(await sign()).expect(429);
+    });
+
+    test("rejected requests do not use it", async () => {
+      const stranger = Wallet.createRandom();
+      await write(await sign(record, stranger), record, owner.address).expect(
+        403,
+      );
+
+      await useQuota(DAILY_SPONSORED_WRITES_PER_OWNER);
+    });
   });
 });
