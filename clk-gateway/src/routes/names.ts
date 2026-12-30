@@ -7,6 +7,7 @@ import {
 } from "ethers";
 import { Router } from "express";
 import { body, matchedData, validationResult } from "express-validator";
+import admin from "firebase-admin";
 import { FIND_HANDLE_OWNERSHIP } from "../graphql";
 import {
   asyncHandler,
@@ -50,6 +51,7 @@ import {
   createTextRecordMessage,
   verifyTextRecordSignature,
 } from "../textRecordAuthorization";
+import { reserveSponsoredWrite } from "../sponsoredWriteQuota";
 import { HttpError } from "../types";
 
 const router = Router();
@@ -143,6 +145,11 @@ router.post(
     }
 
     await assertNameAvailable(name, sub);
+    await admin
+      .firestore()
+      .runTransaction((transaction) =>
+        reserveSponsoredWrite(transaction, owner),
+      );
 
     let receipt;
     try {
@@ -265,7 +272,7 @@ router.post(
       data.signature,
       owner,
     );
-    await consumeTextRecordNonce(record, nonce);
+    await consumeTextRecordNonce(record, nonce, owner);
 
     let response;
     if (paymasterAddress) {

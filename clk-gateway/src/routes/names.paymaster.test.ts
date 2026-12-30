@@ -18,6 +18,17 @@ jest.mock("../textRecordAuthorization", () => ({
   verifyTextRecordSignature: jest.fn(),
 }));
 
+jest.mock("firebase-admin", () => ({
+  __esModule: true,
+  default: {
+    firestore: () => ({ runTransaction: (run: any) => run({}) }),
+  },
+}));
+
+jest.mock("../sponsoredWriteQuota", () => ({
+  reserveSponsoredWrite: jest.fn(),
+}));
+
 jest.mock("../setup", () => ({
   indexerUrl: "https://indexer.nodleprotocol.io",
   clickNSDomain: "clk",
