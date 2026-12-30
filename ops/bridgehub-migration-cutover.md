@@ -221,7 +221,8 @@ the deployer EOA holds nothing. The scripts print the required calldata; execute
      a gas spike mid-cutover, plus ~0.02 ETH on zkSync.
    - Set `BRIDGEHUB`, `L2_CHAIN_ID=324`, `LEGACY_BRIDGE=0x2D02b651Ea9630351719c8c55210e042e940d69a`,
      and **clear `L1_BRIDGE` / `L2_BRIDGE`** so both are redeployed. Run with `REDEPLOY=1`, which
-     enforces exactly these conditions instead of warning.
+     enforces exactly these conditions instead of warning. If the run fails partway, keep the
+     addresses it saved and rerun **without** `REDEPLOY=1` to resume.
 2. **Deploy L2Bridge** (new instance, same L2 NODL token). Then, from the zkSync Safe:
    `grantRole(MINTER_ROLE, newL2Bridge)` on L2 NODL `0xBD4372e44c5eE654dd838304006E1f0f69983154`.
    `initialize(newL1Bridge)` is deferred to step 4 — the L1 address does not exist yet.
@@ -233,7 +234,10 @@ the deployer EOA holds nothing. The scripts print the required calldata; execute
    constructor wiring, `LEGACY_BRIDGE()` included, reads back correctly, then run one small smoke deposit (L1 approve +
    Bridgehub fee) and confirm it mints on L2.
 5. **Repoint** the frontend/app and any off-chain services to the new L1 and L2 bridge addresses, so
-   that no new deposit goes to the old L1 bridge once its L2 side is paused.
+   that no new deposit goes to the old L1 bridge once its L2 side is paused. The indexers in this repo
+   hardcode the old addresses: `subquery/mainnet-complete.ts` and
+   `subquery-multichain/project-{ethereum,zksync}.{ts,yaml}`. **Add** the new bridges there as extra
+   data sources and keep the old ones, which still emit events during the drain.
 6. **Neutralize the old bridges — ordered, not rushed.** Read the in-flight section below first;
    the old L1 bridge is paused **last**, after a drain, not in the same breath as the deploy.
    1. Wait until every old-bridge deposit has executed on L2 (minutes), then zkSync Safe: `pause()`
@@ -285,7 +289,8 @@ revoking the role — a straggler is recoverable, but only through a multi-signa
 
 - Run `ops/check_zksync_deprecation.sh` on a cron/CI schedule, with `mainnet` as the signal that matters. It reports the
   Era protocol version and whether the deprecated entrypoint still accepts calls; it exits
-  non-zero the moment enforcement is detected.
+  1 the moment enforcement is detected. Exit 3 means that the RPC failed and says nothing about the
+  contracts: retry, or set `L1_RPC`.
 - Watch the [zksync-developers announcements](https://github.com/zkSync-Community-Hub/zksync-developers/discussions)
   for the enforcement upgrade notice.
 - As of 2026-12-27: mainnet is protocol v34.2 (v33.0 on 2026-12-21) and still accepts the legacy

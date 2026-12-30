@@ -28,7 +28,7 @@
 # REQUIRED ENVIRONMENT (loaded from .env-prod or .env-test):
 #   - DEPLOYER_PRIVATE_KEY
 #   - ENVELOPE_MFA_AUTHORIZER
-#   - ENVELOPE_FEE_TOKEN (or NODL as fallback)
+#   - ENVELOPE_FEE_TOKEN (optional: unset deploys with fees disabled)
 #   - ENVELOPE_OWNER (defaults to L2_ADMIN)
 #
 # =============================================================================
@@ -129,12 +129,18 @@ fi
 RPC_URL="${L2_RPC:-$DEFAULT_RPC}"
 VERIFIER_URL="${L2_VERIFIER_URL:-$VERIFIER_URL}"
 OWNER="${ENVELOPE_OWNER:-$L2_ADMIN}"
-FEE_TOKEN="${ENVELOPE_FEE_TOKEN:-$NODL}"
+# Same default as DeployEnvelope.ts. Exported so that an empty value also reaches it as zero.
+ZERO_ADDRESS="0x0000000000000000000000000000000000000000"
+FEE_TOKEN="${ENVELOPE_FEE_TOKEN:-$ZERO_ADDRESS}"
+export ENVELOPE_FEE_TOKEN="$FEE_TOKEN"
+if [ "$FEE_TOKEN" = "$ZERO_ADDRESS" ]; then
+  log_warning "No ENVELOPE_FEE_TOKEN: EnvelopeLinks is deployed with fees disabled"
+fi
 
 if [ "$NETWORK" = "testnet" ]; then
   require_testnet_chain "$RPC_URL"
   # The zero address is valid: it deploys EnvelopeLinks with fees disabled.
-  if [ "$FEE_TOKEN" != "0x0000000000000000000000000000000000000000" ]; then
+  if [ "$FEE_TOKEN" != "$ZERO_ADDRESS" ]; then
     require_testnet_code "fee token" "$FEE_TOKEN" "$RPC_URL"
   fi
 fi
